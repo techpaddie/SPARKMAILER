@@ -5,8 +5,13 @@ import Icon from '../components/Icon';
 import { ScrollableListRegion } from '../components/ScrollableListRegion';
 
 type TrackingSummary = {
+  sent: number;
+  delivered: number;
+  opened: number;
+  clicked: number;
   unsubscribes: number;
   bounces: number;
+  failures: number;
   spamReports: number;
   suppressed: number;
 };
@@ -20,10 +25,13 @@ type TrackingEvent = {
   campaignId?: string | null;
   campaignName?: string | null;
   source?: string | null;
+  stage?: string | null;
+  action?: string | null;
   providerEvent?: string | null;
   reason?: string | null;
   description?: string | null;
   severity?: string | null;
+  responseCode?: number | null;
   eventType?: string;
 };
 
@@ -35,24 +43,31 @@ type SuppressionItem = {
   createdAt: string;
 };
 
-type DeliveryContext = {
-  mailgunWebhooksConfigured: boolean;
-  hasProviderAttributedEvents: boolean;
-  labels: {
-    bouncesShort: string;
-    bouncesDetail: string;
-  };
-};
-
 type TrackingResponse = {
   summary: TrackingSummary;
-  deliveryContext?: DeliveryContext;
-  recentUnsubscribes: TrackingEvent[];
+  deliveryContext?: {
+    labels: { bouncesShort: string; bouncesDetail: string };
+  };
+  recentEvents: TrackingEvent[];
+  recentDeliveries: TrackingEvent[];
   recentBounces: TrackingEvent[];
+  recentFailures: TrackingEvent[];
+  recentUnsubscribes: TrackingEvent[];
+  recentSpam: TrackingEvent[];
   recentSuppressions: SuppressionItem[];
 };
 
-type TabId = 'unsubscribes' | 'bounces' | 'suppression';
+type TabId = 'activity' | 'deliveries' | 'bounces' | 'failures' | 'unsubscribes' | 'spam' | 'suppression';
+
+const TABS: { id: TabId; label: string }[] = [
+  { id: 'activity', label: 'Activity' },
+  { id: 'deliveries', label: 'Accepted' },
+  { id: 'bounces', label: 'Bounces' },
+  { id: 'failures', label: 'Failures' },
+  { id: 'unsubscribes', label: 'Unsubscribes' },
+  { id: 'spam', label: 'Spam reports' },
+  { id: 'suppression', label: 'Suppression' },
+];
 
 function formatDate(value: string) {
   return new Date(value).toLocaleString();
@@ -63,8 +78,8 @@ function EmptyState({ label }: { label: string }) {
 }
 
 export default function TrackingPage() {
-  const [activeTab, setActiveTab] = useState<TabId>('unsubscribes');
-  const [selectedBounce, setSelectedBounce] = useState<TrackingEvent | null>(null);
+  const [activeTab, setActiveTab] = useState<TabId>('activity');
+  const [selectedEvent, setSelectedEvent] = useState<TrackingEvent | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const { data, isLoading, error } = useQuery<TrackingResponse>(
@@ -73,21 +88,31 @@ export default function TrackingPage() {
       const { data } = await api.get('/dashboard/tracking');
       return data;
     },
-    { refetchInterval: 45_000, refetchOnWindowFocus: true }
+    { refetchInterval: 15_000, refetchOnWindowFocus: true }
   );
 
   const summary = data?.summary ?? {
+    sent: 0,
+    delivered: 0,
+    opened: 0,
+    clicked: 0,
     unsubscribes: 0,
     bounces: 0,
+    failures: 0,
     spamReports: 0,
     suppressed: 0,
   };
 
   const rows = useMemo(() => {
-    if (activeTab === 'unsubscribes') return data?.recentUnsubscribes ?? [];
-    if (activeTab === 'bounces') return data?.recentBounces ?? [];
-    return data?.recentSuppressions ?? [];
-  }, [activeTab, data?.recentBounces, data?.recentSuppressions, data?.recentUnsubscribes]);
+    if (!data) return [];
+    if (activeTab === 'deliveries') return data.recentDeliveries ?? [];
+    if (activeTab === 'bounces') return data.recentBounces ?? [];
+    if (activeTab === 'failures') return data.recentFailures ?? [];
+    if (activeTab === 'unsubscribes') return data.recentUnsubscribes ?? [];
+    if (activeTab === 'spam') return data.recentSpam ?? [];
+    if (activeTab === 'suppression') return data.recentSuppressions ?? [];
+    return data.recentEvents ?? [];
+  }, [activeTab, data]);
 
   async function copyValue(value: string, field: string) {
     try {
@@ -103,7 +128,6 @@ export default function TrackingPage() {
 
   function renderCopyButton(field: string, value?: string | null) {
     if (!value || value === '—') return null;
-
     return (
       <button
         type="button"
@@ -116,6 +140,17 @@ export default function TrackingPage() {
     );
   }
 
+  const cards: { label: string; value: number; icon: string; tone?: string }[] = [
+    { label: 'Accepted', value: summary.delivered, icon: 'check_circle' },
+    { label: 'Bounces', value: summary.bounces, icon: 'error', tone: 'text-amber-400' },
+    { label: 'Failures', value: summary.failures, icon: 'cancel', tone: 'text-amber-400' },
+    { label: 'Spam reports', value: summary.spamReports, icon: 'report', tone: 'text-red-400' },
+    { label: 'Unsubscribes', value: summary.unsubscribes, icon: 'unsubscribe' },
+    { label: 'Opens', value: summary.opened, icon: 'visibility' },
+    { label: 'Clicks', value: summary.clicked, icon: 'ads_click' },
+    { label: 'Suppressed', value: summary.suppressed, icon: 'shield' },
+  ];
+
   return (
     <div className="p-4 sm:p-6 lg:p-8">
       <div className="max-w-7xl mx-auto">
@@ -123,88 +158,45 @@ export default function TrackingPage() {
           <div>
             <h1 className="tactical-heading text-2xl">Tracking</h1>
             <p className="text-neutral-500 mt-1 font-medium">
-              Monitor unsubscribes, bounces, and suppressed recipients across your campaigns.
+              Delivery, bounces, failures, unsubscribes, and spam reports recorded by SparkMailer.
             </p>
           </div>
         </div>
 
         {data?.deliveryContext && (
           <div className="mb-6 rounded-lg border border-white/[0.08] bg-surface-800/50 px-4 py-3 text-sm text-neutral-400 leading-relaxed">
-            <p>
-              <strong className="text-neutral-300 font-medium">Delivery metrics:</strong>{' '}
-              {data.deliveryContext.labels.bouncesDetail}
-            </p>
-            {!data.deliveryContext.mailgunWebhooksConfigured && (
-              <p className="mt-2 text-amber-400/90">
-                Mailgun (or similar) is not configured for this deployment — post-accept bounces may not appear in Tracking. SMTP-only
-                sends still show as “sent” when the server accepts the message.
-              </p>
-            )}
+            <p>{data.deliveryContext.labels.bouncesDetail}</p>
           </div>
         )}
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-          <div className="tactical-card rounded-lg p-6 border-t-2 border-t-primary-500/40">
-            <div className="flex items-center gap-2 tactical-label text-neutral-500 normal-case">
-              <Icon name="unsubscribe" size={18} className="text-primary-500/70" /> Unsubscribes
+          {cards.map((card) => (
+            <div key={card.label} className="tactical-card rounded-lg p-6 border-t-2 border-t-primary-500/40">
+              <div className="flex items-center gap-2 tactical-label text-neutral-500 normal-case">
+                <Icon name={card.icon} size={18} className="text-primary-500/70" /> {card.label}
+              </div>
+              <p className={`text-2xl font-heading font-bold mt-2 tracking-tight ${card.tone ?? 'text-neutral-100'}`}>{card.value}</p>
             </div>
-            <p className="text-2xl font-heading font-bold text-neutral-100 mt-2 tracking-tight">{summary.unsubscribes}</p>
-          </div>
-          <div className="tactical-card rounded-lg p-6">
-            <div className="flex items-center gap-2 tactical-label text-neutral-500 normal-case">
-              <Icon name="error" size={18} className="text-primary-500/70" /> Bounces &amp; failures
-            </div>
-            <p className="text-2xl font-heading font-bold text-amber-400 mt-2 tracking-tight">{summary.bounces}</p>
-            {data?.deliveryContext && (
-              <p className="text-xs text-neutral-500 mt-2 leading-snug" title={data.deliveryContext.labels.bouncesDetail}>
-                {data.deliveryContext.labels.bouncesShort}
-              </p>
-            )}
-          </div>
-          <div className="tactical-card rounded-lg p-6">
-            <div className="flex items-center gap-2 tactical-label text-neutral-500 normal-case">
-              <Icon name="report" size={18} className="text-primary-500/70" /> Spam reports
-            </div>
-            <p className="text-2xl font-heading font-bold text-red-400 mt-2 tracking-tight">{summary.spamReports}</p>
-          </div>
-          <div className="tactical-card rounded-lg p-6">
-            <div className="flex items-center gap-2 tactical-label text-neutral-500 normal-case">
-              <Icon name="shield" size={18} className="text-primary-500/70" /> Suppressed
-            </div>
-            <p className="text-2xl font-heading font-bold text-neutral-100 mt-2 tracking-tight">{summary.suppressed}</p>
-          </div>
+          ))}
         </div>
 
         <div className="flex flex-wrap gap-2 mb-6">
-          {([
-            ['unsubscribes', 'Unsubscribes'],
-            ['bounces', 'Bounces'],
-            ['suppression', 'Suppression List'],
-          ] as const).map(([id, label]) => (
+          {TABS.map((tab) => (
             <button
-              key={id}
+              key={tab.id}
               type="button"
-              onClick={() => setActiveTab(id)}
-              className={`${activeTab === id ? 'tactical-btn-primary' : 'tactical-btn-ghost'} rounded text-sm`}
+              onClick={() => setActiveTab(tab.id)}
+              className={`${activeTab === tab.id ? 'tactical-btn-primary' : 'tactical-btn-ghost'} rounded text-sm`}
             >
-              {label}
+              {tab.label}
             </button>
           ))}
         </div>
 
         <div className="tactical-card rounded-lg overflow-hidden border-t-2 border-t-primary-500/40">
           <div className="p-4 border-b border-white/[0.08]">
-            <h2 className="font-heading font-semibold text-lg text-neutral-100 flex items-center gap-2 tracking-tight">
-              <Icon
-                name={activeTab === 'unsubscribes' ? 'unsubscribe' : activeTab === 'bounces' ? 'error' : 'shield'}
-                size={22}
-                className="text-primary-500/80"
-              />
-              {activeTab === 'unsubscribes'
-                ? 'Recent unsubscribes'
-                : activeTab === 'bounces'
-                  ? 'Bounces & delivery failures'
-                  : 'Suppression list'}
+            <h2 className="font-heading font-semibold text-lg text-neutral-100 tracking-tight">
+              {TABS.find((tab) => tab.id === activeTab)?.label}
             </h2>
           </div>
 
@@ -213,195 +205,108 @@ export default function TrackingPage() {
           ) : error ? (
             <div className="p-10 text-center text-amber-400 font-medium">Unable to load tracking data right now.</div>
           ) : rows.length === 0 ? (
-            <EmptyState
-              label={
-                activeTab === 'unsubscribes'
-                  ? 'No unsubscribe activity yet.'
-                  : activeTab === 'bounces'
-                    ? 'No bounce activity yet.'
-                    : 'No suppressed recipients yet.'
-              }
-            />
+            <EmptyState label="No activity in this view yet." />
+          ) : activeTab === 'suppression' ? (
+            <ScrollableListRegion ariaLabel="Suppression list">
+              <table className="w-full min-w-[760px] table-fixed">
+                <thead className="sticky top-0 z-10 bg-surface-900/95 backdrop-blur-sm border-b border-white/[0.08]">
+                  <tr>
+                    <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Email</th>
+                    <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Reason</th>
+                    <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Domain</th>
+                    <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Created</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(rows as SuppressionItem[]).map((item) => (
+                    <tr key={item.id} className="border-b border-white/[0.06] hover:bg-white/[0.03] transition-colors">
+                      <td className="py-4 px-4 text-neutral-100 font-sans">{item.email}</td>
+                      <td className="py-4 px-4 text-neutral-400 font-sans capitalize">{item.reason ?? '—'}</td>
+                      <td className="py-4 px-4 text-neutral-500 font-mono text-sm">{item.domain ?? '—'}</td>
+                      <td className="py-4 px-4 text-neutral-400 font-sans whitespace-nowrap">{formatDate(item.createdAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ScrollableListRegion>
           ) : (
             <ScrollableListRegion ariaLabel={`Tracking table: ${activeTab}`}>
-              {activeTab === 'suppression' ? (
-                <table className="w-full min-w-[760px] table-fixed">
-                  <thead className="sticky top-0 z-10 bg-surface-900/95 backdrop-blur-sm border-b border-white/[0.08]">
-                    <tr>
-                      <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Email</th>
-                      <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Reason</th>
-                      <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Domain</th>
-                      <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Created</th>
+              <table className="w-full min-w-[1080px] table-fixed">
+                <thead className="sticky top-0 z-10 bg-surface-900/95 backdrop-blur-sm border-b border-white/[0.08]">
+                  <tr>
+                    <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Email</th>
+                    <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Campaign</th>
+                    <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Status</th>
+                    <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Detail</th>
+                    <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Created</th>
+                    <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(rows as TrackingEvent[]).map((item) => (
+                    <tr key={item.id} className="border-b border-white/[0.06] hover:bg-white/[0.03] transition-colors">
+                      <td className="py-4 px-4 text-neutral-100 font-sans truncate" title={item.email}>{item.email}</td>
+                      <td className="py-4 px-4 text-neutral-400 font-sans">
+                        <p className="text-neutral-100 truncate" title={item.campaignName ?? ''}>{item.campaignName ?? '—'}</p>
+                      </td>
+                      <td className="py-4 px-4 text-neutral-300 font-sans capitalize">{item.eventType?.toLowerCase() ?? '—'}</td>
+                      <td className="py-4 px-4 text-neutral-400 font-sans truncate" title={item.reason ?? item.stage ?? ''}>
+                        {item.reason ?? item.stage ?? '—'}
+                      </td>
+                      <td className="py-4 px-4 text-neutral-400 font-sans whitespace-nowrap">{formatDate(item.createdAt)}</td>
+                      <td className="py-4 px-4 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedEvent(item)}
+                          className="inline-flex items-center gap-1 px-2 py-1.5 text-sm text-primary-400 hover:text-primary-300 hover:bg-white/[0.05] rounded transition-colors"
+                        >
+                          <Icon name="visibility" size={16} /> View
+                        </button>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {(rows as SuppressionItem[]).map((item) => (
-                      <tr key={item.id} className="border-b border-white/[0.06] hover:bg-white/[0.03] transition-colors">
-                        <td className="py-4 px-4 text-neutral-100 font-sans">{item.email}</td>
-                        <td className="py-4 px-4 text-neutral-400 font-sans capitalize">{item.reason ?? '—'}</td>
-                        <td className="py-4 px-4 text-neutral-500 font-mono text-sm">{item.domain ?? '—'}</td>
-                        <td className="py-4 px-4 text-neutral-400 font-sans whitespace-nowrap">{formatDate(item.createdAt)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : (
-                <table className="w-full min-w-[1080px] table-fixed">
-                  <thead className="sticky top-0 z-10 bg-surface-900/95 backdrop-blur-sm border-b border-white/[0.08]">
-                    <tr>
-                      <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Email</th>
-                      <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Campaign</th>
-                      <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Source</th>
-                      <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Reason</th>
-                      <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Created</th>
-                      {activeTab === 'bounces' && (
-                        <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans whitespace-nowrap">Details</th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(rows as TrackingEvent[]).map((item) => (
-                      <tr key={item.id} className="border-b border-white/[0.06] hover:bg-white/[0.03] transition-colors">
-                        <td className="py-4 px-4 text-neutral-100 font-sans truncate" title={item.email}>{item.email}</td>
-                        <td className="py-4 px-4 text-neutral-400 font-sans">
-                          {item.campaignName ? (
-                            <div>
-                              <p className="text-neutral-100 truncate" title={item.campaignName}>{item.campaignName}</p>
-                              {item.messageId && <p className="text-xs text-neutral-500 font-mono truncate" title={item.messageId}>{item.messageId}</p>}
-                            </div>
-                          ) : (
-                            <span className="text-neutral-500">—</span>
-                          )}
-                        </td>
-                        <td className="py-4 px-4 text-neutral-400 font-sans capitalize">{item.source ?? item.providerEvent ?? '—'}</td>
-                        <td className="py-4 px-4 text-neutral-400 font-sans">
-                          <div className="space-y-0.5">
-                            <p className="truncate" title={item.reason ?? item.eventType ?? '—'}>{item.reason ?? item.eventType ?? '—'}</p>
-                            {item.description && (
-                              <p className="text-xs text-neutral-500 truncate" title={item.description}>{item.description}</p>
-                            )}
-                          </div>
-                        </td>
-                        <td className="py-4 px-4 text-neutral-400 font-sans whitespace-nowrap">{formatDate(item.createdAt)}</td>
-                        {activeTab === 'bounces' && (
-                          <td className="py-4 px-4 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedBounce(item)}
-                              className="inline-flex items-center gap-1 px-2 py-1.5 text-sm text-primary-400 hover:text-primary-300 hover:bg-white/[0.05] rounded transition-colors"
-                            >
-                              <Icon name="visibility" size={16} /> View details
-                            </button>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
+                  ))}
+                </tbody>
+              </table>
             </ScrollableListRegion>
           )}
         </div>
       </div>
 
-      {selectedBounce && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-          onClick={() => setSelectedBounce(null)}
-        >
-          <div
-            className="tactical-card rounded-lg w-full max-w-2xl max-h-[90vh] overflow-auto p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
+      {selectedEvent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => setSelectedEvent(null)}>
+          <div className="tactical-card rounded-lg w-full max-w-2xl max-h-[90vh] overflow-auto p-6" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start justify-between gap-4 mb-5">
               <div>
-                <h3 className="font-heading text-lg font-semibold text-neutral-100 tracking-tight flex items-center gap-2">
-                  <Icon name="error" size={22} className="text-amber-400" /> Bounce details
-                </h3>
-                <p className="text-neutral-500 text-sm mt-1 font-sans">
-                  Provider reason, description, message ID, and delivery context for this event.
-                </p>
+                <h3 className="font-heading text-lg font-semibold text-neutral-100 tracking-tight">Event details</h3>
+                <p className="text-neutral-500 text-sm mt-1 font-sans">Recorded by SparkMailer from the SMTP conversation or a recipient action.</p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedBounce(null)}
-                className="tactical-btn-ghost rounded text-sm"
-              >
-                Close
-              </button>
+              <button type="button" onClick={() => setSelectedEvent(null)} className="tactical-btn-ghost rounded text-sm">Close</button>
             </div>
-
             <div className="grid sm:grid-cols-2 gap-4">
-              <div className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4">
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  <p className="tactical-label normal-case text-neutral-500 mb-0">Email</p>
-                  {renderCopyButton('email', selectedBounce.email)}
+              {[
+                ['Email', selectedEvent.email],
+                ['Status', selectedEvent.eventType ?? '—'],
+                ['Campaign', selectedEvent.campaignName ?? '—'],
+                ['Stage', selectedEvent.stage ?? '—'],
+                ['Severity', selectedEvent.severity ?? '—'],
+                ['SMTP code', selectedEvent.responseCode != null ? String(selectedEvent.responseCode) : '—'],
+                ['Message ID', selectedEvent.messageId ?? '—'],
+                ['Detail', selectedEvent.reason ?? '—'],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4">
+                  <div className="flex items-center justify-between gap-3 mb-1.5">
+                    <p className="tactical-label normal-case text-neutral-500 mb-0">{label}</p>
+                    {renderCopyButton(label, value)}
+                  </div>
+                  <p className="text-neutral-100 font-sans break-all">{value}</p>
                 </div>
-                <p className="text-neutral-100 font-sans break-all">{selectedBounce.email}</p>
-              </div>
-              <div className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4">
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  <p className="tactical-label normal-case text-neutral-500 mb-0">Created</p>
-                  {renderCopyButton('createdAt', formatDate(selectedBounce.createdAt))}
+              ))}
+              {selectedEvent.description && (
+                <div className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4 sm:col-span-2">
+                  <p className="tactical-label normal-case text-neutral-500 mb-1.5">Link</p>
+                  <p className="text-neutral-100 font-sans break-all">{selectedEvent.description}</p>
                 </div>
-                <p className="text-neutral-100 font-sans">{formatDate(selectedBounce.createdAt)}</p>
-              </div>
-              <div className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4">
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  <p className="tactical-label normal-case text-neutral-500 mb-0">Event type</p>
-                  {renderCopyButton('eventType', selectedBounce.eventType)}
-                </div>
-                <p className="text-neutral-100 font-sans">{selectedBounce.eventType ?? '—'}</p>
-              </div>
-              <div className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4">
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  <p className="tactical-label normal-case text-neutral-500 mb-0">Provider event</p>
-                  {renderCopyButton('providerEvent', selectedBounce.providerEvent)}
-                </div>
-                <p className="text-neutral-100 font-sans">{selectedBounce.providerEvent ?? '—'}</p>
-              </div>
-              <div className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4 sm:col-span-2">
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  <p className="tactical-label normal-case text-neutral-500 mb-0">Campaign</p>
-                  {renderCopyButton('campaignName', selectedBounce.campaignName)}
-                </div>
-                <p className="text-neutral-100 font-sans">{selectedBounce.campaignName ?? '—'}</p>
-              </div>
-              <div className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4 sm:col-span-2">
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  <p className="tactical-label normal-case text-neutral-500 mb-0">Message ID</p>
-                  {renderCopyButton('messageId', selectedBounce.messageId)}
-                </div>
-                <p className="text-neutral-100 font-mono text-sm break-all">{selectedBounce.messageId ?? '—'}</p>
-              </div>
-              <div className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4">
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  <p className="tactical-label normal-case text-neutral-500 mb-0">Source</p>
-                  {renderCopyButton('source', selectedBounce.source)}
-                </div>
-                <p className="text-neutral-100 font-sans capitalize">{selectedBounce.source ?? '—'}</p>
-              </div>
-              <div className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4">
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  <p className="tactical-label normal-case text-neutral-500 mb-0">Severity</p>
-                  {renderCopyButton('severity', selectedBounce.severity)}
-                </div>
-                <p className="text-neutral-100 font-sans capitalize">{selectedBounce.severity ?? '—'}</p>
-              </div>
-              <div className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4 sm:col-span-2">
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  <p className="tactical-label normal-case text-neutral-500 mb-0">Provider reason</p>
-                  {renderCopyButton('reason', selectedBounce.reason)}
-                </div>
-                <p className="text-neutral-100 font-sans">{selectedBounce.reason ?? '—'}</p>
-              </div>
-              <div className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4 sm:col-span-2">
-                <div className="flex items-center justify-between gap-3 mb-1.5">
-                  <p className="tactical-label normal-case text-neutral-500 mb-0">Provider description</p>
-                  {renderCopyButton('description', selectedBounce.description)}
-                </div>
-                <p className="text-neutral-100 font-sans whitespace-pre-wrap break-words">{selectedBounce.description ?? '—'}</p>
-              </div>
+              )}
             </div>
           </div>
         </div>

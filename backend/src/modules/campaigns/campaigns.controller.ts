@@ -5,6 +5,7 @@ import { addEmailJob } from '../../queue/email.queue';
 import { smtpRotationService } from '../../services/smtp-rotation.service';
 import { licenseService } from '../../services/license.service';
 import { publishCampaignTouch } from '../../realtime/publisher';
+import { emptyCampaignProgress, progressFromStatusRows } from '../../services/campaign-progress';
 import type { AuthenticatedRequest } from '../../middleware/types';
 
 const attachmentSchema = z.object({
@@ -104,20 +105,20 @@ export async function list(req: AuthenticatedRequest, res: Response) {
         _count: true,
       })
     : [];
-  const countMap: Record<string, { SENT: number; FAILED: number; PENDING: number }> = {};
-  campaignIds.forEach((id) => {
-    countMap[id] = { SENT: 0, FAILED: 0, PENDING: 0 };
+  const grouped = new Map<string, { status: string; _count: number }[]>();
+  recipientCounts.forEach((row) => {
+    const list = grouped.get(row.campaignId) ?? [];
+    list.push({ status: row.status, _count: row._count });
+    grouped.set(row.campaignId, list);
   });
-  recipientCounts.forEach((r) => {
-    if (countMap[r.campaignId]) {
-      countMap[r.campaignId][r.status as 'SENT' | 'FAILED' | 'PENDING'] = r._count;
-    }
+  const withCounts = campaigns.map((c) => {
+    const progress = grouped.has(c.id) ? progressFromStatusRows(grouped.get(c.id)!) : emptyCampaignProgress();
+    return {
+      ...c,
+      sentCount: progress.acceptedCount,
+      ...progress,
+    };
   });
-  const withCounts = campaigns.map((c) => ({
-    ...c,
-    failedCount: countMap[c.id]?.FAILED ?? 0,
-    pendingCount: countMap[c.id]?.PENDING ?? 0,
-  }));
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.json(withCounts);
 }
@@ -141,18 +142,14 @@ export async function getOne(req: AuthenticatedRequest, res: Response) {
     where: { campaignId: id },
     _count: true,
   });
-  const byStatus: Record<string, number> = {};
-  recipientCounts.forEach((r) => {
-    byStatus[r.status] = r._count;
-  });
-  const failedCount = byStatus.FAILED ?? 0;
-  const pendingCount = byStatus.PENDING ?? 0;
+  const progress = progressFromStatusRows(
+    recipientCounts.map((row) => ({ status: row.status, _count: row._count }))
+  );
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.json({
     ...campaign,
-    failedCount,
-    pendingCount,
-    recipientStatusCounts: byStatus,
+    sentCount: progress.acceptedCount,
+    ...progress,
   });
 }
 

@@ -3,7 +3,6 @@ import { prisma } from '../../utils/prisma';
 import { env } from '../../config';
 import { emailQueue } from '../../queue/email.queue';
 import type { AuthenticatedRequest } from '../../middleware/types';
-import { getMailgunStats } from '../../services/mailgun.service';
 
 export async function getStats(req: AuthenticatedRequest, res: Response) {
   const userId = req.user!.id;
@@ -20,7 +19,10 @@ export async function getStats(req: AuthenticatedRequest, res: Response) {
     emailQueue.getJobCounts().catch(() => ({ waiting: 0, active: 0, completed: 0, failed: 0 })),
     prisma.emailEvent.groupBy({
       by: ['eventType'],
-      where: { campaign: { userId } },
+      where: {
+        campaign: { userId },
+        NOT: { metadata: { path: ['action'], equals: 'skipped' } },
+      },
       _count: true,
     }),
   ]);
@@ -32,9 +34,11 @@ export async function getStats(req: AuthenticatedRequest, res: Response) {
   const sendingCapacityPerHour = healthySmtp > 0 ? ratePerSecond * 3600 : 0;
   const pending = (jobCounts.waiting ?? 0) + (jobCounts.active ?? 0);
 
-  const sent = emailEvents.find((e) => e.eventType === 'SENT')?._count ?? 0;
   const delivered = emailEvents.find((e) => e.eventType === 'DELIVERED')?._count ?? 0;
-  const deliveryRate = sent > 0 ? Math.round((delivered / sent) * 100) : 0;
+  const bounced = emailEvents.find((e) => e.eventType === 'BOUNCED')?._count ?? 0;
+  const failed = emailEvents.find((e) => e.eventType === 'FAILED')?._count ?? 0;
+  const attempted = delivered + bounced + failed;
+  const deliveryRate = attempted > 0 ? Math.round((delivered / attempted) * 100) : null;
 
   const statusCounts = { ACTIVE: 0, SCHEDULED: 0, COMPLETED: 0, DRAFT: 0, PAUSED: 0, QUEUED: 0, SENDING: 0, FAILED: 0, CANCELLED: 0 };
   campaigns.forEach((c) => {
@@ -46,7 +50,7 @@ export async function getStats(req: AuthenticatedRequest, res: Response) {
     smtpServers: { total: totalConfigured, active: activeSmtp, healthy: healthySmtp, servers: smtpServers },
     sendingCapacityPerHour,
     queuePending: pending,
-    deliveryRate: sent > 0 ? deliveryRate : null,
+    deliveryRate,
     campaigns: {
       total: campaigns.length,
       active,
@@ -58,30 +62,69 @@ export async function getStats(req: AuthenticatedRequest, res: Response) {
   });
 }
 
-export async function getMailgunStatsRoute(req: AuthenticatedRequest, res: Response) {
-  const stats = await getMailgunStats();
-  res.json(stats);
+type EventMetadata = {
+  source?: string;
+  stage?: string;
+  reason?: string;
+  error?: string;
+  response?: string;
+  responseCode?: number | null;
+  severity?: string;
+  url?: string;
+  action?: string;
+  providerEvent?: string;
+  description?: string;
+};
+
+function mapTrackingEvent(event: {
+  id: string;
+  email: string;
+  domain: string | null;
+  createdAt: Date;
+  messageId: string | null;
+  eventType: string;
+  campaignId: string;
+  metadata: unknown;
+  campaign: { name: string } | null;
+}) {
+  const metadata = (event.metadata as EventMetadata | null) ?? null;
+  return {
+    id: event.id,
+    email: event.email,
+    domain: event.domain,
+    createdAt: event.createdAt,
+    messageId: event.messageId,
+    eventType: event.eventType,
+    campaignId: event.campaignId,
+    campaignName: event.campaign?.name ?? null,
+    source: metadata?.source ?? 'native',
+    stage: metadata?.stage ?? null,
+    action: metadata?.action ?? null,
+    providerEvent: metadata?.providerEvent ?? null,
+    reason: metadata?.reason ?? metadata?.error ?? metadata?.response ?? null,
+    description: metadata?.description ?? (metadata?.url ? metadata.url : null),
+    severity: metadata?.severity ?? null,
+    responseCode: metadata?.responseCode ?? null,
+  };
 }
 
 export async function getTracking(req: AuthenticatedRequest, res: Response) {
   const userId = req.user!.id;
 
-  const [suppressionCounts, recentEvents, recentSuppressions, suppressedTotal] = await Promise.all([
-    prisma.suppressionList.groupBy({
-      by: ['reason'],
-      where: { userId },
+  const [eventCounts, recentEvents, recentSuppressions, suppressedTotal] = await Promise.all([
+    prisma.emailEvent.groupBy({
+      by: ['eventType'],
+      where: {
+        campaign: { userId },
+        NOT: { metadata: { path: ['action'], equals: 'skipped' } },
+      },
       _count: true,
     }),
     prisma.emailEvent.findMany({
-      where: {
-        campaign: { userId },
-        eventType: { in: ['UNSUBSCRIBED', 'BOUNCED', 'SPAM', 'FAILED'] },
-      },
-      include: {
-        campaign: { select: { id: true, name: true } },
-      },
+      where: { campaign: { userId } },
+      include: { campaign: { select: { id: true, name: true } } },
       orderBy: { createdAt: 'desc' },
-      take: 100,
+      take: 200,
     }),
     prisma.suppressionList.findMany({
       where: { userId },
@@ -91,80 +134,39 @@ export async function getTracking(req: AuthenticatedRequest, res: Response) {
     prisma.suppressionList.count({ where: { userId } }),
   ]);
 
-  const countByReason = Object.fromEntries(
-    suppressionCounts.map((item) => [String(item.reason ?? '').toLowerCase(), item._count])
-  ) as Record<string, number>;
-
-  const mailgunWebhooksConfigured = Boolean(env.MAILGUN_API_KEY?.trim() && env.MAILGUN_DOMAIN?.trim());
+  const countOf = (type: string) => eventCounts.find((item) => item.eventType === type)?._count ?? 0;
 
   const summary = {
-    unsubscribes: countByReason.unsubscribe ?? 0,
-    bounces: (countByReason.bounce ?? 0) + (countByReason.bounced ?? 0) + (countByReason.failed ?? 0),
-    spamReports: countByReason.spam ?? 0,
+    sent: countOf('SENT'),
+    delivered: countOf('DELIVERED'),
+    opened: countOf('OPENED'),
+    clicked: countOf('CLICKED'),
+    unsubscribes: countOf('UNSUBSCRIBED'),
+    bounces: countOf('BOUNCED'),
+    failures: countOf('FAILED'),
+    spamReports: countOf('SPAM'),
     suppressed: suppressedTotal,
   };
 
   const deliveryContext = {
-    mailgunWebhooksConfigured,
-    /** True when some events likely came from provider webhooks (post-accept). */
-    hasProviderAttributedEvents: recentEvents.some(
-      (e) =>
-        e.eventType === 'BOUNCED' &&
-        ((e.metadata as { source?: string } | null)?.source === 'mailgun' ||
-          (e.metadata as { providerEvent?: string } | null)?.providerEvent != null)
-    ),
     labels: {
-      bouncesShort: mailgunWebhooksConfigured
-        ? 'Post-accept bounces & failures (webhook-backed when Mailgun reports them)'
-        : 'Bounces & delivery failures (limited without Mailgun webhooks)',
+      bouncesShort: 'Permanent recipient rejects recorded from the SMTP response',
       bouncesDetail:
-        '“Sent” in campaigns means your SMTP accepted the message. Inbox placement and later bounces are separate. When Mailgun is configured and webhooks fire, this table can show provider-reported bounces after acceptance.',
+        'Accepted means the receiving server took the message during SMTP. A bounce is a permanent recipient reject (and that address is suppressed). A failure is an auth, network, or policy error and does not suppress the recipient. Unsubscribes and spam reports are recorded when the recipient uses the links in the message. Opens and clicks are recorded by this server.',
     },
   };
+
+  const mapped = recentEvents.map(mapTrackingEvent);
 
   res.json({
     summary,
     deliveryContext,
-    recentUnsubscribes: recentEvents
-      .filter((event) => event.eventType === 'UNSUBSCRIBED')
-      .map((event) => ({
-        id: event.id,
-        email: event.email,
-        domain: event.domain,
-        createdAt: event.createdAt,
-        messageId: event.messageId,
-        campaignId: event.campaignId,
-        campaignName: event.campaign?.name ?? null,
-        source: (event.metadata as { source?: string } | null)?.source ?? null,
-      })),
-    recentBounces: recentEvents
-      .filter((event) => event.eventType === 'BOUNCED' || event.eventType === 'SPAM' || event.eventType === 'FAILED')
-      .map((event) => {
-        const metadata = (event.metadata as {
-          source?: string;
-          providerEvent?: string;
-          reason?: string;
-          description?: string;
-          severity?: string;
-          error?: string;
-        } | null) ?? null;
-
-        return {
-          id: event.id,
-          email: event.email,
-          domain: event.domain,
-          createdAt: event.createdAt,
-          messageId: event.messageId,
-          eventType: event.eventType,
-          campaignId: event.campaignId,
-          campaignName: event.campaign?.name ?? null,
-          source: metadata?.source ?? null,
-          providerEvent: metadata?.providerEvent ?? null,
-          reason: metadata?.reason ?? metadata?.error ?? null,
-          description: metadata?.description ?? null,
-          severity: metadata?.severity ?? null,
-        };
-      }),
+    recentEvents: mapped,
+    recentUnsubscribes: mapped.filter((event) => event.eventType === 'UNSUBSCRIBED' && event.action !== 'skipped'),
+    recentBounces: mapped.filter((event) => event.eventType === 'BOUNCED' && event.action !== 'skipped'),
+    recentFailures: mapped.filter((event) => event.eventType === 'FAILED'),
+    recentSpam: mapped.filter((event) => event.eventType === 'SPAM' && event.action !== 'skipped'),
+    recentDeliveries: mapped.filter((event) => event.eventType === 'DELIVERED' || event.eventType === 'SENT'),
     recentSuppressions: recentSuppressions.map((item) => ({
       id: item.id,
       email: item.email,

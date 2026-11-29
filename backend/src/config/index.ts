@@ -25,10 +25,11 @@ const envSchema = z.object({
       if (!Number.isNaN(n) && n >= 1) return n;
       return 1;
     }),
-  // Public base URL used in email links (unsubscribe, etc). Example: https://app.example.com
+  // Public site URL used in notification emails. Example: https://sparkmailr.app
   PUBLIC_BASE_URL: z.string().optional(),
-  MAILGUN_API_KEY: z.string().optional(),
-  MAILGUN_DOMAIN: z.string().optional(),
+  // Host that serves /unsubscribe and /track. Use the API origin so pixels and links hit this server.
+  // Example: https://api.sparkmailr.app
+  TRACKING_BASE_URL: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
   BATCH_SIZE: z.string().transform(Number).default('200'),
   SEND_RATE_PER_SECOND: z.string().transform(Number).default('10'),

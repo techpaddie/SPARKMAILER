@@ -18,7 +18,7 @@ import dashboardRoutes from './modules/dashboard/dashboard.routes';
 import deliverabilityRoutes from './modules/deliverability/deliverability.routes';
 import publicStatusRoutes from './modules/public-status/public-status.routes';
 import unsubscribeRoutes from './modules/unsubscribe/unsubscribe.routes';
-import { mailgunBounceWebhook } from './modules/webhooks/webhooks.controller';
+import trackingRoutes from './modules/tracking/tracking.routes';
 import { attachWebSocketGateway, broadcastToUser } from './realtime/ws-gateway';
 import { startRealtimeRedisSubscriber } from './realtime/redis-subscriber';
 
@@ -78,8 +78,7 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/deliverability', deliverabilityRoutes);
 app.use('/api/public/status', publicStatusRoutes);
 app.use('/unsubscribe', unsubscribeRoutes);
-app.post('/webhooks/mailgun/bounce', mailgunBounceWebhook);
-app.post('/webhooks/mailgun/events', mailgunBounceWebhook);
+app.use('/track', trackingRoutes);
 
 app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error(err);

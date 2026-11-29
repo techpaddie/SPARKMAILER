@@ -14,6 +14,8 @@ import {
   startSmtpTransportIdleSweep,
 } from '../services/smtp-pooled-transport.service';
 import { publishCampaignTouch } from '../realtime/publisher';
+import { classifySmtpFailure } from '../services/smtp-outcome';
+import { applyNativeTracking, buildTrackingLinks } from '../services/email-tracking-html';
 
 const connection = {
   host: new URL(env.REDIS_URL).hostname,
@@ -46,16 +48,6 @@ async function maybeCompleteCampaign(campaignId: string) {
   }
 }
 
-function smtpResponseCode(err: unknown): number | null {
-  if (err && typeof err === 'object' && 'responseCode' in err) {
-    const n = Number((err as { responseCode?: number }).responseCode);
-    return Number.isFinite(n) ? n : null;
-  }
-  const msg = err instanceof Error ? err.message : String(err);
-  const m = msg.match(/\b([45]\d{2})\b/);
-  return m ? parseInt(m[1]!, 10) : null;
-}
-
 /** Provider limits new SMTP AUTH attempts per client IP (burst of new connections triggers 450). */
 function isSmtpAuthCommandRateLimitError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
@@ -76,26 +68,12 @@ function isNonRetryableSmtpError(err: unknown): boolean {
   return false;
 }
 
-function isRecipientRejectedError(err: unknown): boolean {
-  const c = smtpResponseCode(err);
-  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
-  const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: string }).code) : '';
-  if (code === 'EENVELOPE') return true;
-  if (c === 550 || c === 551 || c === 553) {
-    if (/user unknown|no such user|mailbox unavailable|invalid recipient|address rejected|recipient address rejected/i.test(msg)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/** Try another SMTP host only when another server might succeed (not auth or recipient policy). */
+/** Try another SMTP host only for retryable transport failures. Recipient rejects follow the address, not the server. */
 function shouldFailoverToAlternateSmtp(err: unknown): boolean {
   if (isNonRetryableSmtpError(err)) return false;
-  if (isRecipientRejectedError(err)) return false;
-  // Failover opens a new connection + AUTH each time; same egress IP makes “too many AUTH” worse.
   if (isSmtpAuthCommandRateLimitError(err)) return false;
-  return true;
+  const outcome = classifySmtpFailure(err);
+  return outcome.kind === 'failure' && outcome.retry;
 }
 
 async function pickNextSmtpForJob(data: EmailJobData, exclude: Set<string>): Promise<SmtpConfig | null> {
@@ -148,6 +126,13 @@ async function processEmailJob(job: Job<EmailJobData>) {
     (await prisma.globalUnsubscribe.findUnique({ where: { email } }));
 
   if (suppressed) {
+    const reasonText = String(suppressed.reason || 'unsubscribe').toLowerCase();
+    const skippedType = reasonText.includes('bounce')
+      ? 'BOUNCED'
+      : reasonText.includes('spam')
+        ? 'SPAM'
+        : 'UNSUBSCRIBED';
+
     await prisma.campaignRecipient.update({
       where: { id: recipientId },
       data: {
@@ -162,8 +147,8 @@ async function processEmailJob(job: Job<EmailJobData>) {
         recipientId,
         email,
         domain: email.split('@')[1],
-        eventType: 'UNSUBSCRIBED',
-        metadata: { source: 'suppression-list' },
+        eventType: skippedType,
+        metadata: { source: 'native', stage: 'suppression-list', action: 'skipped', reason: reasonText },
       },
     });
 
@@ -207,6 +192,16 @@ async function processEmailJob(job: Job<EmailJobData>) {
     replyTo: replyTo || effectiveFromEmail,
   });
 
+  const tracked = applyNativeTracking(
+    html,
+    textFallback,
+    buildTrackingLinks({
+      u: userId,
+      c: campaignId,
+      r: recipientId,
+    })
+  );
+
   const triedSmtpIds = new Set<string>();
   let smtpForFailure: SmtpConfig | null = null;
   let lastErr: unknown = new Error('No SMTP attempt made');
@@ -226,14 +221,14 @@ async function processEmailJob(job: Job<EmailJobData>) {
       const transporter = acquirePooledSmtpTransport(smtp);
 
       const startTime = Date.now();
-      let info: { messageId?: string };
+      let info: { messageId?: string; response?: string };
       try {
         info = await transporter.sendMail({
           from: protective.from,
           to: email,
           subject,
-          html,
-          text: textFallback,
+          html: tracked.html,
+          text: tracked.text,
           replyTo: protective.replyTo,
           attachments: mailAttachments,
           messageId: protective.messageId,
@@ -255,20 +250,37 @@ async function processEmailJob(job: Job<EmailJobData>) {
         },
       });
 
-      await prisma.emailEvent.create({
-        data: {
-          campaignId,
-          recipientId,
-          email,
-          domain: email.split('@')[1],
-          eventType: 'SENT',
-          messageId: info.messageId ?? undefined,
-        },
+      const acceptedMessageId = info.messageId ?? protective.messageId;
+      const smtpResponse = 'response' in info && typeof info.response === 'string' ? info.response : undefined;
+      await prisma.emailEvent.createMany({
+        data: [
+          {
+            campaignId,
+            recipientId,
+            email,
+            domain: email.split('@')[1],
+            eventType: 'SENT',
+            messageId: acceptedMessageId,
+            metadata: { source: 'native', stage: 'smtp-accept' },
+          },
+          {
+            campaignId,
+            recipientId,
+            email,
+            domain: email.split('@')[1],
+            eventType: 'DELIVERED',
+            messageId: acceptedMessageId,
+            metadata: { source: 'native', stage: 'smtp-accept', response: smtpResponse ?? null },
+          },
+        ],
       });
 
+      const acceptedCount = await prisma.campaignRecipient.count({
+        where: { campaignId, status: 'SENT' },
+      });
       await prisma.campaign.update({
         where: { id: campaignId },
-        data: { sentCount: { increment: 1 } },
+        data: { sentCount: acceptedCount },
       });
 
       await maybeCompleteCampaign(campaignId);
@@ -295,28 +307,40 @@ async function processEmailJob(job: Job<EmailJobData>) {
   }
 
   const err = lastErr;
+  const outcome = classifySmtpFailure(err);
   const maxAttempts = Math.max(1, Number(job.opts.attempts ?? 1));
   const bullAttempt = job.attemptsMade ?? 1;
-  const permanent = isNonRetryableSmtpError(err);
-  const giveUp = permanent || bullAttempt >= maxAttempts;
+  const giveUp = !outcome.retry || bullAttempt >= maxAttempts;
 
   if (giveUp) {
-    if (smtpForFailure) {
-      await smtpRotationService.recordFailure(smtpForFailure.id);
-    }
-
-    const errMsg = err instanceof Error ? err.message : String(err);
+    const errMsg = outcome.message;
     const triedList = [...triedSmtpIds];
     const detailMsg =
       triedList.length > 1
         ? `${errMsg} (tried ${triedList.length} SMTP host(s); failover exhausted)`
         : errMsg;
+    const hardBounce = outcome.kind === 'hard-bounce';
+
+    if (smtpForFailure) {
+      if (hardBounce) await smtpRotationService.recordBounce(smtpForFailure.id);
+      else await smtpRotationService.recordFailure(smtpForFailure.id);
+    }
+
+    if (hardBounce) {
+      const domain = email.split('@')[1]?.toLowerCase();
+      await prisma.suppressionList.upsert({
+        where: { userId_email: { userId, email } },
+        create: { userId, email, reason: 'bounce', domain },
+        update: { reason: 'bounce', domain },
+      });
+    }
 
     await prisma.campaignRecipient.update({
       where: { id: recipientId },
       data: {
-        status: 'FAILED',
+        status: hardBounce ? 'BOUNCED' : 'FAILED',
         error: detailMsg,
+        messageId: protective.messageId,
       },
     });
 
@@ -328,15 +352,21 @@ async function processEmailJob(job: Job<EmailJobData>) {
         campaignId,
         recipientId,
         email,
-        eventType: 'FAILED',
+        domain: email.split('@')[1],
+        eventType: hardBounce ? 'BOUNCED' : 'FAILED',
+        messageId: protective.messageId,
         metadata: {
+          source: 'native',
+          stage: 'smtp-reject',
           error: errMsg,
+          responseCode: outcome.responseCode,
+          severity: outcome.kind === 'soft-bounce' ? 'temporary' : 'permanent',
           smtpFailoverHosts: triedList.length > 1 ? triedList : undefined,
         },
       },
     });
 
-    if (permanent) {
+    if (!outcome.retry) {
       throw new UnrecoverableError(errMsg);
     }
   }

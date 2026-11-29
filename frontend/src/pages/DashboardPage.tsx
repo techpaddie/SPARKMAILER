@@ -44,7 +44,17 @@ function LiveTimestamp() {
 }
 
 type MeResponse = { name?: string; email?: string; quota?: { emailsUsed: number; maxEmailsPerDay: number; campaignsUsed: number; maxCampaignsPerDay: number }; license?: { status?: string; expiresAt?: string } };
-type CampaignItem = { id: string; name: string; status: string; sentCount: number; totalRecipients: number };
+type CampaignItem = {
+  id: string;
+  name: string;
+  status: string;
+  sentCount: number;
+  totalRecipients: number;
+  pendingCount?: number;
+  failedCount?: number;
+  bouncedCount?: number;
+  processedCount?: number;
+};
 
 function pollIntervalDashboardCampaigns(data: unknown): number {
   if (!Array.isArray(data)) return 8000;
@@ -68,7 +78,7 @@ export default function DashboardPage() {
       const { data } = await api.get('/campaigns');
       return data;
     },
-    { refetchInterval: pollIntervalDashboardCampaigns, refetchOnWindowFocus: true }
+    { refetchInterval: pollIntervalDashboardCampaigns, refetchIntervalInBackground: true, refetchOnWindowFocus: true }
   );
 
   const activeCampaignCount = useMemo(
@@ -195,7 +205,7 @@ export default function DashboardPage() {
             {recent.length > 0 ? (
               <ScrollableListRegion ariaLabel="Recent campaigns" className="pr-1 -mr-1">
                 <div className="space-y-0">
-                  {recent.map((c: { id: string; name: string; status: string; sentCount: number; totalRecipients: number }) => (
+                  {recent.map((c: CampaignItem) => (
                     <div
                       key={c.id}
                       className="flex items-center justify-between py-3 border-b border-white/[0.06] last:border-0"
@@ -203,7 +213,11 @@ export default function DashboardPage() {
                       <div>
                         <p className="font-medium text-neutral-100">{c.name}</p>
                         <p className="text-sm text-neutral-500 font-mono">
-                          {c.sentCount} / {c.totalRecipients} sent
+                          {c.sentCount} accepted
+                          {typeof c.pendingCount === 'number' ? ` · ${c.pendingCount} pending` : ''}
+                          {typeof c.failedCount === 'number' && c.failedCount > 0 ? ` · ${c.failedCount} failed` : ''}
+                          {typeof c.bouncedCount === 'number' && c.bouncedCount > 0 ? ` · ${c.bouncedCount} bounced` : ''}
+                          {` / ${c.totalRecipients}`}
                         </p>
                       </div>
                       <span

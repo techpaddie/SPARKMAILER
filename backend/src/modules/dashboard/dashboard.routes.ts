@@ -9,7 +9,6 @@ const router = Router();
 router.use(authMiddleware);
 
 router.get('/stats', dashboardController.getStats);
-router.get('/mailgun-stats', dashboardController.getMailgunStatsRoute);
 router.get('/tracking', dashboardController.getTracking);
 
 export default router;

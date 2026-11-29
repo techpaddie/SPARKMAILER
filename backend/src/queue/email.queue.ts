@@ -42,9 +42,25 @@ export const emailQueue = new Queue<EmailJobData>(QUEUE_NAMES.EMAIL_SEND, {
 });
 
 export async function addEmailJob(data: EmailJobData) {
-  return emailQueue.add('send', data, {
-    jobId: `${data.campaignId}-${data.recipientId}`,
-  });
+  const jobId = `${data.campaignId}-${data.recipientId}`;
+  const existing = await emailQueue.getJob(jobId);
+  if (existing) {
+    const state = await existing.getState();
+    if (state === 'completed' || state === 'failed') {
+      await existing.remove();
+    } else {
+      return existing;
+    }
+  }
+  try {
+    return await emailQueue.add('send', data, { jobId });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/already exists|jobid/i.test(message)) {
+      return emailQueue.getJob(jobId);
+    }
+    throw err;
+  }
 }
 
 export async function addEmailBatch(data: EmailJobData[]) {

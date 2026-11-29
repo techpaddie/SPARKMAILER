@@ -46,6 +46,13 @@ export function buildPublicBaseUrl(): string {
   return `http://localhost:${env.PORT}`;
 }
 
+/** Origin that serves /unsubscribe and /track. Falls back to the public site URL. */
+export function buildTrackingBaseUrl(): string {
+  const tracking = env.TRACKING_BASE_URL?.trim();
+  if (tracking) return tracking.replace(/\/+$/g, '');
+  return buildPublicBaseUrl();
+}
+
 export function buildUnsubscribeUrl(payload: Omit<UnsubscribeTokenPayload, 'i'>): string {
   if (!payload.u || (!payload.e && !payload.r)) {
     throw new Error('Unsubscribe token payload must include userId and either email or recipientId');
@@ -53,7 +60,7 @@ export function buildUnsubscribeUrl(payload: Omit<UnsubscribeTokenPayload, 'i'>)
   const full: UnsubscribeTokenPayload = { ...payload, i: Math.floor(Date.now() / 1000) };
   const payloadB64 = base64UrlEncode(JSON.stringify(full));
   const sig = hmacSha256Base64Url(payloadB64, env.JWT_SECRET);
-  const base = buildPublicBaseUrl();
+  const base = buildTrackingBaseUrl();
   return `${base}/unsubscribe?d=${encodeURIComponent(payloadB64)}&s=${encodeURIComponent(sig)}`;
 }
 

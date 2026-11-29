@@ -22,8 +22,13 @@ type CampaignListItem = {
   status: string;
   sentCount: number;
   totalRecipients: number;
+  acceptedCount?: number;
   failedCount?: number;
+  bouncedCount?: number;
+  skippedCount?: number;
   pendingCount?: number;
+  processedCount?: number;
+  remainingCount?: number;
   list?: { name: string };
 };
 
@@ -37,13 +42,38 @@ type CampaignDetail = {
   completedAt?: string | null;
   sentCount: number;
   totalRecipients: number;
+  acceptedCount?: number;
   failedCount?: number;
+  bouncedCount?: number;
+  skippedCount?: number;
   pendingCount?: number;
+  processedCount?: number;
+  remainingCount?: number;
   metadata?: CampaignMetadata | null;
   list?: { id: string; name: string; contactCount: number } | null;
   template?: { id: string; name: string; htmlContent: string } | null;
   recipientStatusCounts?: Record<string, number>;
 };
+
+function campaignFigures(c: {
+  sentCount: number;
+  totalRecipients: number;
+  acceptedCount?: number;
+  failedCount?: number;
+  bouncedCount?: number;
+  skippedCount?: number;
+  pendingCount?: number;
+  processedCount?: number;
+}) {
+  const accepted = c.acceptedCount ?? c.sentCount;
+  const failed = c.failedCount ?? 0;
+  const bounced = c.bouncedCount ?? 0;
+  const skipped = c.skippedCount ?? 0;
+  const processed = c.processedCount ?? accepted + failed + bounced + skipped;
+  const pending = c.pendingCount ?? Math.max(0, c.totalRecipients - processed);
+  const pct = c.totalRecipients > 0 ? (processed / c.totalRecipients) * 100 : 0;
+  return { accepted, failed, bounced, skipped, pending, processed, pct };
+}
 
 type CliLine = {
   id: number;
@@ -129,6 +159,8 @@ export default function CampaignsPage() {
   const [cliLines, setCliLines] = useState<CliLine[]>([]);
   const cliLastSentRef = useRef(-1);
   const cliLastFailedRef = useRef(-1);
+  const cliLastBouncedRef = useRef(-1);
+  const cliLastSkippedRef = useRef(-1);
   const cliLastStatusRef = useRef('');
   const cliScrollRef = useRef<HTMLDivElement>(null);
 
@@ -154,21 +186,11 @@ export default function CampaignsPage() {
 
   const hasActiveCampaign = (c: { status: string }) => c.status === 'QUEUED' || c.status === 'SENDING';
 
-  const pollCampaignListInterval = useCallback(
-    (data: unknown) => {
-      // WebSocket-first, with safety polling to avoid stale UI if push is delayed.
-      if (realtimeConnected) return 2500;
-      return pollIntervalCampaignList(data);
-    },
-    [realtimeConnected]
-  );
+  const pollCampaignListInterval = useCallback((data: unknown) => pollIntervalCampaignList(data), []);
 
   const pollCampaignDetailInterval = useCallback(
-    (data: unknown) => {
-      if (realtimeConnected && viewCampaignId) return 1000;
-      return pollIntervalCampaignDetail(data);
-    },
-    [realtimeConnected, viewCampaignId]
+    (data: unknown) => pollIntervalCampaignDetail(data),
+    []
   );
 
   const pollCampaignCliInterval = useCallback(
@@ -194,6 +216,7 @@ export default function CampaignsPage() {
     },
     {
       refetchInterval: pollCampaignListInterval,
+      refetchIntervalInBackground: true,
       refetchOnWindowFocus: true,
     }
   );
@@ -207,10 +230,8 @@ export default function CampaignsPage() {
     ['dashboard-stats'],
     () => api.get('/dashboard/stats').then((r) => r.data),
     {
-      refetchInterval: () => {
-        if (realtimeConnected && hasRunningCampaign) return 3000;
-        return hasRunningCampaign ? 1500 : 8000;
-      },
+      refetchInterval: () => (hasRunningCampaign ? 1500 : 8000),
+      refetchIntervalInBackground: true,
       retry: 2,
       refetchOnWindowFocus: true,
     }
@@ -228,6 +249,7 @@ export default function CampaignsPage() {
     },
     enabled: !!viewCampaignId,
     refetchInterval: pollCampaignDetailInterval,
+    refetchIntervalInBackground: true,
     refetchOnWindowFocus: true,
   });
 
@@ -247,34 +269,58 @@ export default function CampaignsPage() {
   // Process incoming CLI data and append log lines
   useEffect(() => {
     if (!cliData) return;
-    const { sentCount, failedCount = 0, totalRecipients, status } = cliData;
-    const pct = (v: number) =>
-      totalRecipients > 0 ? ((v / totalRecipients) * 100).toFixed(1) : '0.0';
+    const figures = campaignFigures(cliData);
+    const { accepted, failed, bounced, skipped, pending, processed, pct } = figures;
+    const { totalRecipients, status } = cliData;
+    const pctLabel = pct.toFixed(1);
 
-    // Progress update when sentCount advances
-    if (cliLastSentRef.current >= 0 && sentCount > cliLastSentRef.current) {
-      const delta = sentCount - cliLastSentRef.current;
+    if (cliLastSentRef.current >= 0 && accepted > cliLastSentRef.current) {
+      const delta = accepted - cliLastSentRef.current;
       setCliLines((prev) => [
         ...prev,
         mkLine(
-          `[${cliTs()}] SMTP  +${delta} delivered  │  ${sentCount}/${totalRecipients} (${pct(sentCount)}%)${failedCount > 0 ? `  │  ${failedCount} failed` : ''}`,
+          `[${cliTs()}] SMTP  +${delta} accepted  │  ${processed}/${totalRecipients} processed (${pctLabel}%)  │  ${pending} remaining`,
           'ok'
         ),
       ]);
     }
-    cliLastSentRef.current = sentCount;
+    cliLastSentRef.current = accepted;
 
-    if (cliLastFailedRef.current >= 0 && failedCount > cliLastFailedRef.current) {
-      const fd = failedCount - cliLastFailedRef.current;
+    if (cliLastFailedRef.current >= 0 && failed > cliLastFailedRef.current) {
+      const fd = failed - cliLastFailedRef.current;
       setCliLines((prev) => [
         ...prev,
         mkLine(
-          `[${cliTs()}] WARN  +${fd} failure(s)  │  ${failedCount} total failed  │  ${sentCount}/${totalRecipients} delivered`,
+          `[${cliTs()}] WARN  +${fd} failure(s)  │  ${failed} failed  │  ${processed}/${totalRecipients} processed`,
           'warn'
         ),
       ]);
     }
-    cliLastFailedRef.current = failedCount;
+    cliLastFailedRef.current = failed;
+
+    if (cliLastBouncedRef.current >= 0 && bounced > cliLastBouncedRef.current) {
+      const bd = bounced - cliLastBouncedRef.current;
+      setCliLines((prev) => [
+        ...prev,
+        mkLine(
+          `[${cliTs()}] WARN  +${bd} bounce(s)  │  ${bounced} bounced  │  address suppressed`,
+          'warn'
+        ),
+      ]);
+    }
+    cliLastBouncedRef.current = bounced;
+
+    if (cliLastSkippedRef.current >= 0 && skipped > cliLastSkippedRef.current) {
+      const sd = skipped - cliLastSkippedRef.current;
+      setCliLines((prev) => [
+        ...prev,
+        mkLine(
+          `[${cliTs()}] INFO  +${sd} skipped (suppression list)  │  ${skipped} skipped`,
+          'info'
+        ),
+      ]);
+    }
+    cliLastSkippedRef.current = skipped;
 
     // Status transitions (refs may use :DONE suffix after terminal states)
     const prevStatusRaw = cliLastStatusRef.current;
@@ -305,8 +351,8 @@ export default function CampaignsPage() {
           ...prev,
           mkLine('', 'blank'),
           mkLine(`[${cliTs()}] ██████  CAMPAIGN COMPLETED  ██████`, 'ok'),
-          mkLine(`[${cliTs()}] INFO  Sent: ${sentCount}  │  Failed: ${failedCount}  │  Total: ${totalRecipients}`, 'info'),
-          mkLine(`[${cliTs()}] INFO  Delivery rate: ${pct(sentCount)}%`, 'info'),
+          mkLine(`[${cliTs()}] INFO  Accepted: ${accepted}  │  Failed: ${failed}  │  Bounced: ${bounced}  │  Skipped: ${skipped}  │  Total: ${totalRecipients}`, 'info'),
+          mkLine(`[${cliTs()}] INFO  Processed: ${pctLabel}%`, 'info'),
           mkLine('', 'blank'),
           mkLine('sparkmailer@vps:~$ █', 'cmd'),
         ]);
@@ -334,7 +380,7 @@ export default function CampaignsPage() {
         setCliLines((prev) => [
           ...prev,
           mkLine('', 'blank'),
-          mkLine(`[${cliTs()}] WARN  Campaign PAUSED by user — progress saved (${sentCount}/${totalRecipients})`, 'warn'),
+          mkLine(`[${cliTs()}] WARN  Campaign PAUSED by user — progress saved (${processed}/${totalRecipients} processed)`, 'warn'),
           mkLine('', 'blank'),
           mkLine('sparkmailer@vps:~$ █', 'cmd'),
         ]);
@@ -352,8 +398,11 @@ export default function CampaignsPage() {
   const openCliFor = useCallback(
     (campaign: CampaignListItem) => {
       _cliId = 0;
-      cliLastSentRef.current = campaign.sentCount;
-      cliLastFailedRef.current = campaign.failedCount ?? 0;
+      const figures = campaignFigures(campaign);
+      cliLastSentRef.current = figures.accepted;
+      cliLastFailedRef.current = figures.failed;
+      cliLastBouncedRef.current = figures.bounced;
+      cliLastSkippedRef.current = figures.skipped;
       cliLastStatusRef.current = campaign.status;
       const now = cliTs();
       const boot: CliLine[] = [
@@ -366,17 +415,11 @@ export default function CampaignsPage() {
         mkLine(`[${now}] INFO  Campaign : "${campaign.name}"`, 'info'),
         mkLine(`[${now}] INFO  Subject  : ${campaign.subject}`, 'info'),
         mkLine(`[${now}] INFO  Target   : ${campaign.totalRecipients} recipients`, 'info'),
+        mkLine(`[${now}] INFO  Accepted : ${figures.accepted}  │  Failed: ${figures.failed}  │  Bounced: ${figures.bounced}  │  Skipped: ${figures.skipped}  │  Pending: ${figures.pending}`, 'info'),
         mkLine('', 'blank'),
-        mkLine(`[${now}] INFO  Connecting to SMTP server...`, 'info'),
-        mkLine(`[${now}] OK    SMTP handshake successful`, 'ok'),
-        mkLine(`[${now}] INFO  Enqueuing mail jobs...`, 'info'),
-        mkLine(`[${now}] OK    Campaign queued — monitoring delivery`, 'ok'),
+        mkLine(`[${now}] INFO  Watching recipient rows. Sending continues if this window is closed.`, 'info'),
         mkLine('', 'blank'),
       ];
-      if (campaign.sentCount > 0) {
-        boot.push(mkLine(`[${now}] INFO  Resuming: ${campaign.sentCount} already delivered`, 'info'));
-        boot.push(mkLine('', 'blank'));
-      }
       setCliLines(boot);
       setCliCampaignId(campaign.id);
     },
@@ -405,12 +448,6 @@ export default function CampaignsPage() {
     () => api.get('/smtp-servers').then((r) => r.data),
     { retry: 2, refetchOnWindowFocus: true }
   );
-  const { data: mailgun = { configured: false }, isLoading: mailgunLoading } = useQuery(
-    ['dashboard-mailgun-stats'],
-    () => api.get('/dashboard/mailgun-stats').then((r) => r.data),
-    { refetchInterval: 5000, retry: 1 }
-  );
-
   // ─── Mutations ─────────────────────────────────────────────────────────────
 
   const createCampaign = useMutation(
@@ -640,9 +677,8 @@ export default function CampaignsPage() {
     return counts;
   })();
 
-  const cliProgressPct = cliData?.totalRecipients
-    ? ((cliData.sentCount / cliData.totalRecipients) * 100)
-    : 0;
+  const cliFigures = cliData ? campaignFigures(cliData) : null;
+  const cliProgressPct = cliFigures?.pct ?? 0;
   const cliIsActive = cliData?.status === 'SENDING' || cliData?.status === 'QUEUED';
 
   // ─── Render ────────────────────────────────────────────────────────────────
@@ -745,7 +781,7 @@ export default function CampaignsPage() {
         {/* ── Overview metrics ── */}
         <section className="mb-10">
           <h2 className="font-heading font-semibold text-lg text-neutral-100 mb-4 tracking-tight">Bulk Email Campaigns</h2>
-          {statsError && !statsLoading && (
+          {Boolean(statsError) && !statsLoading && (
             <p className="text-amber-400 text-sm mb-3 font-medium">Unable to load sending stats. Check your connection or license.</p>
           )}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
@@ -793,7 +829,7 @@ export default function CampaignsPage() {
               <p className="text-xl font-heading font-bold text-neutral-100 mt-1 tracking-tight">
                 {deliveryRate != null ? `${deliveryRate}%` : '0%'}
               </p>
-              <p className="text-xs text-neutral-500 mt-0.5">{deliveryRate != null ? 'From sent data' : 'No delivery data'}</p>
+              <p className="text-xs text-neutral-500 mt-0.5">{deliveryRate != null ? 'Accepted by the receiving server' : 'No delivery data'}</p>
             </div>
             <div className="tactical-card rounded-lg p-4 md:col-span-2">
               <p className="tactical-label text-neutral-500 normal-case flex items-center gap-1">
@@ -810,47 +846,6 @@ export default function CampaignsPage() {
             </div>
           </div>
 
-          {mailgun.configured && (
-            <div className="tactical-card mt-6 p-4 rounded-lg">
-              <h3 className="font-heading font-semibold text-sm text-neutral-200 mb-3 flex items-center gap-2 tracking-tight">
-                <Icon name="dns" size={18} className="text-primary-500/70" /> Mailgun API
-              </h3>
-              {mailgunLoading ? (
-                <p className="text-neutral-500 text-sm">Loading Mailgun stats…</p>
-              ) : (mailgun as { error?: string }).error ? (
-                <p className="text-amber-400 text-sm font-medium">{(mailgun as { error: string }).error}</p>
-              ) : (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <div>
-                    <p className="tactical-label text-neutral-500 normal-case">Queue status</p>
-                    <p className="text-neutral-100 font-medium mt-0.5">
-                      {(mailgun as { queue?: { regularDisabled?: boolean } }).queue?.regularDisabled ? (
-                        <span className="text-amber-400">Paused</span>
-                      ) : (
-                        <span className="text-primary-400">Active</span>
-                      )}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="tactical-label text-neutral-500 normal-case">Sent (24h)</p>
-                    <p className="text-neutral-100 font-medium mt-0.5 font-mono">{(mailgun as { sent?: number }).sent ?? 0}</p>
-                  </div>
-                  <div>
-                    <p className="tactical-label text-neutral-500 normal-case">Delivered (24h)</p>
-                    <p className="text-neutral-100 font-medium mt-0.5 font-mono">{(mailgun as { delivered?: number }).delivered ?? 0}</p>
-                  </div>
-                  <div>
-                    <p className="tactical-label text-neutral-500 normal-case">Delivery rate</p>
-                    <p className="text-neutral-100 font-medium mt-0.5">
-                      {(mailgun as { deliveryRatePercent?: number }).deliveryRatePercent != null
-                        ? `${(mailgun as { deliveryRatePercent: number }).deliveryRatePercent}%`
-                        : '—'}
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
         </section>
 
         {/* ── Campaign list ── */}
@@ -922,22 +917,30 @@ export default function CampaignsPage() {
                             </td>
                             <td className="py-4 px-4 align-top">
                               <div className="flex flex-col gap-1 min-w-0">
-                                <div className="flex items-center gap-2 text-sm whitespace-nowrap flex-wrap">
-                                  <span className="text-emerald-400">{c.sentCount} sent</span>
-                                  {(c.failedCount ?? 0) > 0 && <span className="text-red-400">{c.failedCount} failed</span>}
-                                  {(c.pendingCount ?? 0) > 0 && <span className="text-amber-400">{c.pendingCount} pending</span>}
-                                  <span className="text-neutral-500">/ {c.totalRecipients}</span>
-                                </div>
-                                {c.totalRecipients > 0 && (
-                                  <div className="w-32 h-1.5 bg-surface-600 rounded-full overflow-hidden">
-                                    <div
-                                      className={`h-full rounded-full ${
-                                        c.status === 'SENDING' ? 'bg-cyan-400 transition-[width] duration-300 ease-out' : 'bg-emerald-500 transition-all duration-500'
-                                      }`}
-                                      style={{ width: `${(c.sentCount / c.totalRecipients) * 100}%` }}
-                                    />
-                                  </div>
-                                )}
+                                {(() => {
+                                  const figures = campaignFigures(c);
+                                  return (
+                                    <>
+                                      <div className="flex items-center gap-2 text-sm whitespace-nowrap flex-wrap">
+                                        <span className="text-emerald-400">{figures.accepted} accepted</span>
+                                        {figures.failed > 0 && <span className="text-red-400">{figures.failed} failed</span>}
+                                        {figures.bounced > 0 && <span className="text-amber-300">{figures.bounced} bounced</span>}
+                                        {figures.pending > 0 && <span className="text-amber-400">{figures.pending} pending</span>}
+                                        <span className="text-neutral-500">/ {c.totalRecipients}</span>
+                                      </div>
+                                      {c.totalRecipients > 0 && (
+                                        <div className="w-32 h-1.5 bg-surface-600 rounded-full overflow-hidden">
+                                          <div
+                                            className={`h-full rounded-full ${
+                                              c.status === 'SENDING' ? 'bg-cyan-400 transition-[width] duration-300 ease-out' : 'bg-emerald-500 transition-all duration-500'
+                                            }`}
+                                            style={{ width: `${Math.min(100, figures.pct)}%` }}
+                                          />
+                                        </div>
+                                      )}
+                                    </>
+                                  );
+                                })()}
                               </div>
                             </td>
                             <td className="py-4 px-4 align-top text-neutral-400 min-w-0">
@@ -1103,10 +1106,17 @@ export default function CampaignsPage() {
                       {cliData.status}
                     </span>
                     <span className="text-green-400/60">
-                      {cliData.sentCount.toLocaleString()} / {cliData.totalRecipients.toLocaleString()} delivered
+                      {cliFigures?.processed.toLocaleString()} / {cliData.totalRecipients.toLocaleString()} processed
                     </span>
-                    {(cliData.failedCount ?? 0) > 0 && (
-                      <span className="text-red-400">{cliData.failedCount} failed</span>
+                    <span className="text-emerald-400/80">{cliFigures?.accepted} accepted</span>
+                    {(cliFigures?.failed ?? 0) > 0 && (
+                      <span className="text-red-400">{cliFigures?.failed} failed</span>
+                    )}
+                    {(cliFigures?.bounced ?? 0) > 0 && (
+                      <span className="text-amber-300">{cliFigures?.bounced} bounced</span>
+                    )}
+                    {(cliFigures?.pending ?? 0) > 0 && (
+                      <span className="text-green-400/50">{cliFigures?.pending} remaining</span>
                     )}
                   </div>
                   <span className="text-green-400/60 tabular-nums">
@@ -1254,25 +1264,31 @@ export default function CampaignsPage() {
                     {campaignDetail.totalRecipients > 0 && (
                       <div className="mb-4">
                         <div className="flex items-center justify-between text-xs font-mono text-neutral-400 mb-1.5">
-                          <span>{campaignDetail.sentCount.toLocaleString()} sent / {campaignDetail.totalRecipients.toLocaleString()} total</span>
-                          <span>{((campaignDetail.sentCount / campaignDetail.totalRecipients) * 100).toFixed(1)}%</span>
+                          <span>{campaignFigures(campaignDetail).processed.toLocaleString()} processed / {campaignDetail.totalRecipients.toLocaleString()} total</span>
+                          <span>{campaignFigures(campaignDetail).pct.toFixed(1)}%</span>
                         </div>
                         <div className="h-2 bg-surface-600 rounded-full overflow-hidden">
                           <div
                             className="h-full bg-emerald-500 rounded-full transition-all duration-500"
-                            style={{ width: `${(campaignDetail.sentCount / campaignDetail.totalRecipients) * 100}%` }}
+                            style={{ width: `${Math.min(100, campaignFigures(campaignDetail).pct)}%` }}
                           />
                         </div>
                       </div>
                     )}
 
                     <div className="flex flex-wrap gap-4 text-sm mb-3">
-                      <span className="text-emerald-400 font-medium">{campaignDetail.sentCount} sent</span>
-                      {(campaignDetail.failedCount ?? 0) > 0 && (
-                        <span className="text-red-400 font-medium">{campaignDetail.failedCount} failed</span>
+                      <span className="text-emerald-400 font-medium">{campaignFigures(campaignDetail).accepted} accepted</span>
+                      {campaignFigures(campaignDetail).failed > 0 && (
+                        <span className="text-red-400 font-medium">{campaignFigures(campaignDetail).failed} failed</span>
                       )}
-                      {(campaignDetail.pendingCount ?? 0) > 0 && (
-                        <span className="text-amber-400 font-medium">{campaignDetail.pendingCount} pending</span>
+                      {campaignFigures(campaignDetail).bounced > 0 && (
+                        <span className="text-amber-300 font-medium">{campaignFigures(campaignDetail).bounced} bounced</span>
+                      )}
+                      {campaignFigures(campaignDetail).skipped > 0 && (
+                        <span className="text-neutral-300 font-medium">{campaignFigures(campaignDetail).skipped} skipped</span>
+                      )}
+                      {campaignFigures(campaignDetail).pending > 0 && (
+                        <span className="text-amber-400 font-medium">{campaignFigures(campaignDetail).pending} pending</span>
                       )}
                       <span className="text-neutral-500">/ {campaignDetail.totalRecipients} recipients</span>
                     </div>

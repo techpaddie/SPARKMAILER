@@ -808,10 +808,10 @@ export default function SettingsPage() {
 
           <section className="tactical-card rounded-xl border-t-2 border-t-cyan-500/30 p-6">
             <h2 className="font-heading text-lg font-semibold text-neutral-100 mb-2 flex items-center gap-2 tracking-tight">
-              <Icon name="compare_arrows" size={20} className="text-cyan-400/80" /> SMTP vs ESP (Mailgun-style)
+              <Icon name="compare_arrows" size={20} className="text-cyan-400/80" /> How sending and tracking work
             </h2>
             <p className="text-neutral-500 text-sm mb-4">
-              Choose the right pipe for bulk marketing: raw SMTP through your host vs provider APIs with event webhooks.
+              SparkMailer sends through your SMTP servers and records delivery, bounces, failures, unsubscribes, and spam reports itself.
             </p>
             <EspSmtpGuidance />
           </section>
@@ -822,13 +822,13 @@ export default function SettingsPage() {
         <>
         <section className="tactical-card rounded-xl border-t-2 border-t-primary-500/40 p-6 mb-6">
           <h2 className="text-lg font-semibold text-neutral-100 mb-4 flex items-center gap-2">
-            <Icon name="api" size={22} className="text-primary-500/80" /> Mailgun API integration
+            <Icon name="track_changes" size={22} className="text-primary-500/80" /> Native tracking
           </h2>
           <p className="text-neutral-500 text-sm mb-2">
-            Mailgun is used for bounce handling and tracking when configured at the server level.
+            Delivery status, bounces, failures, unsubscribes, spam reports, opens, and clicks are recorded by this application.
           </p>
           <p className="text-neutral-400 text-sm">
-            API key and domain are configured by your administrator. Contact support if you need to enable or change Mailgun for your account.
+            Accepted mail is what the receiving server confirmed over SMTP. Permanent recipient rejects are suppressed automatically. Unsubscribe and spam-report links in each message update the suppression list.
           </p>
         </section>
 

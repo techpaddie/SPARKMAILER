@@ -1,5 +1,8 @@
 {
   "rewrites": [
+    { "source": "/unsubscribe", "destination": "https://api.sparkmailr.app/unsubscribe" },
+    { "source": "/unsubscribe/:path*", "destination": "https://api.sparkmailr.app/unsubscribe/:path*" },
+    { "source": "/track/:path*", "destination": "https://api.sparkmailr.app/track/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
