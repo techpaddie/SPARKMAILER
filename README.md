@@ -4,7 +4,7 @@ A private, license-based bulk email marketing and SMTP sender platform. Access i
 
 ## Tech Stack
 
-- **Backend:** Node.js, TypeScript, Express, PostgreSQL, Prisma, Redis, BullMQ, Nodemailer, Mailgun, Zod, JWT
+- **Backend:** Node.js, TypeScript, Express, PostgreSQL, Prisma, Redis, BullMQ, Nodemailer, Zod, JWT
 - **Frontend:** React (Vite), TypeScript, Tailwind CSS, React Query, Zustand
 - **Deployment:** Docker, Docker Compose, Nginx
 
@@ -176,9 +176,6 @@ SPARKMAILER/
 - `GET /api/admin/campaigns` - All campaigns
 - `GET /api/admin/smtp-health` - SMTP health
 - `POST /api/admin/users/:id/suspend` - Suspend user
-
-### Webhooks
-- `POST /webhooks/mailgun/bounce` - Mailgun bounce webhook
 
 ## License
 

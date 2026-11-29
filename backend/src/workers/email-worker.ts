@@ -26,6 +26,10 @@ const connection = {
 const BATCH_DELAY_MS = 1000 / (env.SEND_RATE_PER_SECOND || 10);
 const MAX_SMTP_FAILOVERS = Math.max(1, Math.min(8, env.SMTP_MAX_FAILOVERS_PER_JOB));
 
+function emailDomain(address: string): string | undefined {
+  return address.split('@')[1]?.toLowerCase();
+}
+
 /** Recipient rows in a terminal state count toward campaign completion. */
 const TERMINAL_RECIPIENT_STATUSES = ['SENT', 'FAILED', 'SKIPPED', 'BOUNCED'] as const;
 
@@ -146,7 +150,7 @@ async function processEmailJob(job: Job<EmailJobData>) {
         campaignId,
         recipientId,
         email,
-        domain: email.split('@')[1],
+        domain: emailDomain(email),
         eventType: skippedType,
         metadata: { source: 'native', stage: 'suppression-list', action: 'skipped', reason: reasonText },
       },
@@ -258,7 +262,7 @@ async function processEmailJob(job: Job<EmailJobData>) {
             campaignId,
             recipientId,
             email,
-            domain: email.split('@')[1],
+            domain: emailDomain(email),
             eventType: 'SENT',
             messageId: acceptedMessageId,
             metadata: { source: 'native', stage: 'smtp-accept' },
@@ -267,7 +271,7 @@ async function processEmailJob(job: Job<EmailJobData>) {
             campaignId,
             recipientId,
             email,
-            domain: email.split('@')[1],
+            domain: emailDomain(email),
             eventType: 'DELIVERED',
             messageId: acceptedMessageId,
             metadata: { source: 'native', stage: 'smtp-accept', response: smtpResponse ?? null },
@@ -275,12 +279,9 @@ async function processEmailJob(job: Job<EmailJobData>) {
         ],
       });
 
-      const acceptedCount = await prisma.campaignRecipient.count({
-        where: { campaignId, status: 'SENT' },
-      });
       await prisma.campaign.update({
         where: { id: campaignId },
-        data: { sentCount: acceptedCount },
+        data: { sentCount: { increment: 1 } },
       });
 
       await maybeCompleteCampaign(campaignId);
@@ -327,7 +328,7 @@ async function processEmailJob(job: Job<EmailJobData>) {
     }
 
     if (hardBounce) {
-      const domain = email.split('@')[1]?.toLowerCase();
+      const domain = emailDomain(email);
       await prisma.suppressionList.upsert({
         where: { userId_email: { userId, email } },
         create: { userId, email, reason: 'bounce', domain },
@@ -352,7 +353,7 @@ async function processEmailJob(job: Job<EmailJobData>) {
         campaignId,
         recipientId,
         email,
-        domain: email.split('@')[1],
+        domain: emailDomain(email),
         eventType: hardBounce ? 'BOUNCED' : 'FAILED',
         messageId: protective.messageId,
         metadata: {
