@@ -5,6 +5,15 @@ import { api } from '../services/api';
 import Icon from '../components/Icon';
 import { ScrollableListRegion } from '../components/ScrollableListRegion';
 import type { DashboardOutletContext } from '../layouts/DashboardLayout';
+import {
+  htmlToPlainText,
+  isOfficeHtml,
+  isRichHtml,
+  looksLikeHtml,
+  plainTextFromClipboard,
+  plainTextToEmailHtml,
+  sanitizeEmailHtml,
+} from '../utils/emailBody';
 
 const CAMPAIGN_PAGE_SIZE = 50;
 
@@ -14,10 +23,6 @@ type CampaignMetadata = {
   replyTo?: string;
   attachments?: { filename: string; contentType: string; content?: string }[];
 };
-
-function messageLooksLikeHtml(value: string): boolean {
-  return /<\/?(?:p|br|div|span|html|body|table|tr|td|a|h[1-6]|ul|ol|li|img|strong|em|b|i|blockquote|style|head)\b/i.test(value);
-}
 
 /** Campaign row from GET /campaigns (list). */
 type CampaignListItem = {
@@ -153,8 +158,12 @@ export default function CampaignsPage() {
   const [subject, setSubject] = useState('');
   const [listId, setListId] = useState('');
   const [templateId, setTemplateId] = useState('');
-  const [customHtml, setCustomHtml] = useState('');
+  const [textBody, setTextBody] = useState('');
+  const [htmlBody, setHtmlBody] = useState('');
+  const [textTouched, setTextTouched] = useState(false);
+  const [htmlTouched, setHtmlTouched] = useState(false);
   const [bodyFormat, setBodyFormat] = useState<'text' | 'html'>('text');
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
   const [replyTo, setReplyTo] = useState('');
   const [attachmentFiles, setAttachmentFiles] = useState<File[]>([]);
   const [createError, setCreateError] = useState('');
@@ -480,7 +489,7 @@ export default function CampaignsPage() {
         queryClient.invalidateQueries(['campaigns']);
         setCreateOpen(false);
         setName(''); setSubject(''); setListId(''); setTemplateId('');
-        setCustomHtml(''); setBodyFormat('text'); setReplyTo(''); setAttachmentFiles([]); setCreateError('');
+        setTextBody(''); setHtmlBody(''); setTextTouched(false); setHtmlTouched(false); setBodyFormat('text'); setReplyTo(''); setAttachmentFiles([]); setCreateError('');
         setToast({ type: 'success', message: 'Campaign created. Press "Start Campaign" to send.' });
       },
       onError: (err: { response?: { data?: { error?: unknown } } }) => {
@@ -602,6 +611,70 @@ export default function CampaignsPage() {
     setAttachmentFiles((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const activeDraft = bodyFormat === 'html' ? htmlBody : textBody;
+
+  const setActiveDraft = (value: string) => {
+    if (bodyFormat === 'html') {
+      setHtmlBody(value);
+      setHtmlTouched(true);
+    } else {
+      setTextBody(value);
+      setTextTouched(true);
+    }
+  };
+
+  const switchBodyFormat = (next: 'text' | 'html') => {
+    if (next === bodyFormat) return;
+    if (next === 'html' && !htmlTouched && textBody.trim()) setHtmlBody(plainTextToEmailHtml(textBody));
+    if (next === 'text' && !textTouched && htmlBody.trim()) setTextBody(htmlToPlainText(htmlBody));
+    setBodyFormat(next);
+  };
+
+  const insertDraft = (chunk: string) => {
+    const el = bodyRef.current;
+    const current = bodyFormat === 'html' ? htmlBody : textBody;
+    const start = el?.selectionStart ?? current.length;
+    const end = el?.selectionEnd ?? current.length;
+    const next = current.slice(0, start) + chunk + current.slice(end);
+    setActiveDraft(next);
+    requestAnimationFrame(() => {
+      const node = bodyRef.current;
+      if (!node) return;
+      const caret = start + chunk.length;
+      node.focus();
+      node.setSelectionRange(caret, caret);
+    });
+  };
+
+  const handleBodyPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const html = e.clipboardData.getData('text/html');
+    const text = e.clipboardData.getData('text/plain');
+    const plain = plainTextFromClipboard(html, text);
+    const office = isOfficeHtml(html);
+    const rich = isRichHtml(html) && !office;
+    const sourcePaste = text.trim().length > 0 && looksLikeHtml(text);
+    const composerEmpty = !textBody.trim() && !htmlBody.trim();
+
+    e.preventDefault();
+
+    if (composerEmpty && rich) {
+      setHtmlBody(sanitizeEmailHtml(html));
+      setHtmlTouched(true);
+      setTextBody(plain);
+      setTextTouched(false);
+      setBodyFormat('html');
+      return;
+    }
+
+    if (bodyFormat === 'html') {
+      if (sourcePaste) insertDraft(text);
+      else if (rich && html) insertDraft(sanitizeEmailHtml(html));
+      else insertDraft(plainTextToEmailHtml(plain));
+      return;
+    }
+    insertDraft(plain);
+  };
+
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     setCreateError('');
@@ -609,7 +682,8 @@ export default function CampaignsPage() {
       setCreateError('Name, subject, and list are required');
       return;
     }
-    if (!customHtml.trim() && !templateId) {
+    const activeBody = (bodyFormat === 'html' ? htmlBody : textBody).trim();
+    if (!activeBody && !templateId) {
       setCreateError('Write a message, or select an HTML template.');
       return;
     }
@@ -621,8 +695,8 @@ export default function CampaignsPage() {
       createCampaign.mutate({
         name: name.trim(), subject: subject.trim(), listId,
         templateId: templateId || undefined,
-        customHtml: customHtml.trim() || undefined,
-        bodyFormat: customHtml.trim() ? bodyFormat : undefined,
+        customHtml: activeBody || undefined,
+        bodyFormat: activeBody ? bodyFormat : undefined,
         replyTo: replyTo.trim() || undefined,
         attachments: attachmentsBase64?.length ? attachmentsBase64 : undefined,
       });
@@ -788,39 +862,51 @@ export default function CampaignsPage() {
                     <div className="flex rounded border border-white/10 overflow-hidden text-xs">
                       <button
                         type="button"
-                        onClick={() => setBodyFormat('text')}
+                        onClick={() => switchBodyFormat('text')}
                         className={`px-3 py-1.5 ${bodyFormat === 'text' ? 'bg-primary-600 text-white' : 'bg-surface-800 text-neutral-400'}`}
                       >
-                        Normal text
+                        Plain text
                       </button>
                       <button
                         type="button"
-                        onClick={() => setBodyFormat('html')}
+                        onClick={() => switchBodyFormat('html')}
                         className={`px-3 py-1.5 ${bodyFormat === 'html' ? 'bg-primary-600 text-white' : 'bg-surface-800 text-neutral-400'}`}
                       >
-                        Custom HTML
+                        HTML
                       </button>
                     </div>
                   </div>
                   <textarea
-                    value={customHtml}
-                    onChange={(e) => setCustomHtml(e.target.value)}
-                    placeholder={bodyFormat === 'text'
-                      ? 'Write or paste your email. Press Enter for a new line, and leave a blank line between paragraphs.'
-                      : '<p>Your email body HTML...</p>'}
+                    ref={bodyRef}
+                    value={activeDraft}
+                    onChange={(e) => setActiveDraft(e.target.value)}
+                    onPaste={handleBodyPaste}
+                    placeholder="Enter your message..."
                     rows={12}
-                    className={`tactical-input px-4 py-3 rounded text-sm leading-relaxed ${bodyFormat === 'html' ? 'font-mono' : 'font-sans whitespace-pre-wrap'}`}
+                    className={`tactical-input px-4 py-3 rounded text-sm leading-7 min-h-[16rem] ${bodyFormat === 'html' ? 'font-mono' : 'font-sans whitespace-pre-wrap'}`}
+                    style={bodyFormat === 'text' ? { whiteSpace: 'pre-wrap' } : undefined}
                   />
                   <p className="text-xs text-neutral-500 mt-2">
                     {bodyFormat === 'text'
-                      ? 'Line breaks and blank lines are kept in the email recipients receive.'
-                      : 'Custom HTML is sent as written. Use this only for a designed HTML message.'}
-                    {templateId && !customHtml.trim() ? ' The selected template will be sent.' : ''}
-                    {templateId && customHtml.trim() ? ' This message is sent instead of the template.' : ''}
+                      ? 'Plain text keeps paragraphs, blank lines, and spaces. Pasted letters stay text.'
+                      : 'HTML is sent with its layout. Pasted plain text is wrapped so its line breaks stay.'}
+                    {' '}Switching modes keeps the other version.
+                    {templateId && !activeDraft.trim() ? ' The selected template will be sent.' : ''}
+                    {templateId && activeDraft.trim() ? ' This message is sent instead of the template.' : ''}
                   </p>
-                  {bodyFormat === 'text' && customHtml.trim() && (
-                    <div className="mt-3 rounded border border-white/10 bg-white text-neutral-900 p-4 text-sm leading-relaxed whitespace-pre-wrap break-words">
-                      {customHtml}
+                  {activeDraft.trim() && (
+                    <div className="mt-3">
+                      <p className="text-xs text-neutral-500 mb-1.5">Recipient preview</p>
+                      {bodyFormat === 'text' || !looksLikeHtml(htmlBody) ? (
+                        <div className="max-h-64 overflow-auto rounded border border-white/10 bg-white text-neutral-900 p-4 text-base leading-relaxed whitespace-pre-wrap break-words">
+                          {bodyFormat === 'text' ? textBody : htmlBody}
+                        </div>
+                      ) : (
+                        <div
+                          className="max-h-64 overflow-auto rounded border border-white/10 bg-white text-neutral-900 p-4 text-base leading-relaxed break-words [&_a]:text-blue-700 [&_img]:max-w-full"
+                          dangerouslySetInnerHTML={{ __html: sanitizeEmailHtml(htmlBody) }}
+                        />
+                      )}
                     </div>
                   )}
                 </div>
@@ -1308,14 +1394,14 @@ export default function CampaignsPage() {
                   <div className="rounded-lg bg-surface-700/40 border border-white/[0.06] p-4">
                     <p className="tactical-label text-neutral-500 normal-case mb-2">Email body</p>
                     {campaignDetail.metadata?.htmlContent?.trim() ? (
-                      campaignDetail.metadata.bodyFormat === 'html' || (campaignDetail.metadata.bodyFormat !== 'text' && messageLooksLikeHtml(campaignDetail.metadata.htmlContent)) ? (
+                      campaignDetail.metadata.bodyFormat !== 'text' && looksLikeHtml(campaignDetail.metadata.htmlContent) ? (
                       <>
-                        <p className="text-xs text-neutral-500 mb-2 font-sans">Custom HTML</p>
-                        <div className="max-h-72 overflow-auto rounded border border-white/10 bg-white text-neutral-900 p-3 text-sm leading-relaxed break-words [&_a]:text-blue-700 [&_img]:max-w-full" dangerouslySetInnerHTML={{ __html: campaignDetail.metadata.htmlContent }} />
+                        <p className="text-xs text-neutral-500 mb-2 font-sans">HTML</p>
+                        <div className="max-h-72 overflow-auto rounded border border-white/10 bg-white text-neutral-900 p-3 text-sm leading-relaxed break-words [&_a]:text-blue-700 [&_img]:max-w-full" dangerouslySetInnerHTML={{ __html: sanitizeEmailHtml(campaignDetail.metadata.htmlContent) }} />
                       </>
                       ) : (
                       <>
-                        <p className="text-xs text-neutral-500 mb-2 font-sans">Normal text</p>
+                        <p className="text-xs text-neutral-500 mb-2 font-sans">Plain text</p>
                         <div className="max-h-72 overflow-auto rounded border border-white/10 bg-white text-neutral-900 p-4 text-sm leading-relaxed whitespace-pre-wrap break-words">{campaignDetail.metadata.htmlContent}</div>
                       </>
                       )

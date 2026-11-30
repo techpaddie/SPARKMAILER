@@ -62,7 +62,7 @@ export function resolveCampaignMessage(input: {
   }
 
   const format: BodyFormat = custom
-    ? input.bodyFormat === 'html' || (input.bodyFormat !== 'text' && looksLikeHtml(custom))
+    ? input.bodyFormat !== 'text' && looksLikeHtml(custom)
       ? 'html'
       : 'text'
     : 'html';
