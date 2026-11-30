@@ -54,6 +54,8 @@ type CampaignItem = {
   failedCount?: number;
   bouncedCount?: number;
   processedCount?: number;
+  openedCount?: number;
+  clickedCount?: number;
 };
 
 function pollIntervalDashboardCampaigns(data: unknown): number {
@@ -213,7 +215,9 @@ export default function DashboardPage() {
                       <div>
                         <p className="font-medium text-neutral-100">{c.name}</p>
                         <p className="text-sm text-neutral-500 font-mono">
-                          {c.sentCount} accepted
+                          {c.sentCount} sent
+                          {typeof c.openedCount === 'number' ? ` · ${c.openedCount} opens` : ''}
+                          {typeof c.clickedCount === 'number' ? ` · ${c.clickedCount} clicks` : ''}
                           {typeof c.pendingCount === 'number' ? ` · ${c.pendingCount} pending` : ''}
                           {typeof c.failedCount === 'number' && c.failedCount > 0 ? ` · ${c.failedCount} failed` : ''}
                           {typeof c.bouncedCount === 'number' && c.bouncedCount > 0 ? ` · ${c.bouncedCount} bounced` : ''}

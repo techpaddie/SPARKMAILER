@@ -29,6 +29,8 @@ type CampaignListItem = {
   pendingCount?: number;
   processedCount?: number;
   remainingCount?: number;
+  openedCount?: number;
+  clickedCount?: number;
   list?: { name: string };
 };
 
@@ -49,6 +51,8 @@ type CampaignDetail = {
   pendingCount?: number;
   processedCount?: number;
   remainingCount?: number;
+  openedCount?: number;
+  clickedCount?: number;
   metadata?: CampaignMetadata | null;
   list?: { id: string; name: string; contactCount: number } | null;
   template?: { id: string; name: string; htmlContent: string } | null;
@@ -64,6 +68,8 @@ function campaignFigures(c: {
   skippedCount?: number;
   pendingCount?: number;
   processedCount?: number;
+  openedCount?: number;
+  clickedCount?: number;
 }) {
   const accepted = c.acceptedCount ?? c.sentCount;
   const failed = c.failedCount ?? 0;
@@ -71,8 +77,10 @@ function campaignFigures(c: {
   const skipped = c.skippedCount ?? 0;
   const processed = c.processedCount ?? accepted + failed + bounced + skipped;
   const pending = c.pendingCount ?? Math.max(0, c.totalRecipients - processed);
+  const opened = c.openedCount ?? 0;
+  const clicked = c.clickedCount ?? 0;
   const pct = c.totalRecipients > 0 ? (processed / c.totalRecipients) * 100 : 0;
-  return { accepted, failed, bounced, skipped, pending, processed, pct };
+  return { accepted, failed, bounced, skipped, pending, processed, opened, clicked, pct };
 }
 
 type CliLine = {
@@ -927,6 +935,9 @@ export default function CampaignsPage() {
                                         {figures.bounced > 0 && <span className="text-amber-300">{figures.bounced} bounced</span>}
                                         {figures.pending > 0 && <span className="text-amber-400">{figures.pending} pending</span>}
                                         <span className="text-neutral-500">/ {c.totalRecipients}</span>
+                                        {figures.accepted > 0 && (
+                                          <span className="text-neutral-400">{figures.opened} opens · {figures.clicked} clicks</span>
+                                        )}
                                       </div>
                                       {c.totalRecipients > 0 && (
                                         <div className="w-32 h-1.5 bg-surface-600 rounded-full overflow-hidden">
@@ -1117,6 +1128,9 @@ export default function CampaignsPage() {
                     )}
                     {(cliFigures?.pending ?? 0) > 0 && (
                       <span className="text-green-400/50">{cliFigures?.pending} remaining</span>
+                    )}
+                    {(cliFigures?.accepted ?? 0) > 0 && (
+                      <span className="text-sky-300/80">{cliFigures?.opened ?? 0} opens · {cliFigures?.clicked ?? 0} clicks</span>
                     )}
                   </div>
                   <span className="text-green-400/60 tabular-nums">

@@ -90,10 +90,10 @@ export function applyNativeTracking(
   }
 
   const pixel = `<img src="${escapeHtml(links.openPixelUrl)}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;overflow:hidden" />`;
-  if (/<\/body>/i.test(trackedHtml)) {
-    trackedHtml = trackedHtml.replace(/<\/body>/i, `${pixel}</body>`);
+  if (/<body[^>]*>/i.test(trackedHtml)) {
+    trackedHtml = trackedHtml.replace(/<body[^>]*>/i, (open) => `${open}${pixel}`);
   } else {
-    trackedHtml += pixel;
+    trackedHtml = pixel + trackedHtml;
   }
 
   const lines = [`Unsubscribe: ${links.unsubscribeUrl}`, `Report spam: ${links.complaintUrl}`];

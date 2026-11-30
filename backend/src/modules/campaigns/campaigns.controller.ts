@@ -6,6 +6,7 @@ import { smtpRotationService } from '../../services/smtp-rotation.service';
 import { licenseService } from '../../services/license.service';
 import { publishCampaignTouch } from '../../realtime/publisher';
 import { emptyCampaignProgress, progressFromStatusRows } from '../../services/campaign-progress';
+import { emptyEngagement, engagementForCampaigns } from '../../services/email-activity';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import { zodErrorMessage } from '../../utils/zod-error';
 
@@ -112,12 +113,14 @@ export async function list(req: AuthenticatedRequest, res: Response) {
     list.push({ status: row.status, _count: row._count });
     grouped.set(row.campaignId, list);
   });
+  const engagement = await engagementForCampaigns(campaignIds);
   const withCounts = campaigns.map((c) => {
     const progress = grouped.has(c.id) ? progressFromStatusRows(grouped.get(c.id)!) : emptyCampaignProgress();
     return {
       ...c,
       sentCount: progress.acceptedCount,
       ...progress,
+      ...(engagement.get(c.id) ?? emptyEngagement()),
     };
   });
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -146,11 +149,13 @@ export async function getOne(req: AuthenticatedRequest, res: Response) {
   const progress = progressFromStatusRows(
     recipientCounts.map((row) => ({ status: row.status, _count: row._count }))
   );
+  const engagement = await engagementForCampaigns([id]);
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.json({
     ...campaign,
     sentCount: progress.acceptedCount,
     ...progress,
+    ...(engagement.get(id) ?? emptyEngagement()),
   });
 }
 

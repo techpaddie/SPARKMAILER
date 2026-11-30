@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { prisma } from '../../utils/prisma';
 import { verifyUnsubscribeToken } from '../../services/email-headers.service';
+import { publishCampaignTouch } from '../../realtime/publisher';
 
 function escapeHtml(value: string) {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -50,16 +51,29 @@ async function applySuppression(
   });
 
   if (campaignId) {
-    await prisma.emailEvent.create({
-      data: {
+    const eventType = reason === 'spam' ? 'SPAM' : 'UNSUBSCRIBED';
+    const existing = await prisma.emailEvent.findFirst({
+      where: {
         campaignId,
-        recipientId,
         email,
-        domain,
-        eventType: reason === 'spam' ? 'SPAM' : 'UNSUBSCRIBED',
-        metadata: { source: 'native', stage: source },
+        eventType,
+        ...(recipientId ? { recipientId } : {}),
       },
+      select: { id: true },
     });
+    if (!existing) {
+      await prisma.emailEvent.create({
+        data: {
+          campaignId,
+          recipientId,
+          email,
+          domain,
+          eventType,
+          metadata: { source: 'native', stage: source },
+        },
+      });
+    }
+    publishCampaignTouch(userId, campaignId);
   }
 }
 

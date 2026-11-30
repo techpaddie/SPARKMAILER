@@ -16,6 +16,7 @@ import {
 import { publishCampaignTouch } from '../realtime/publisher';
 import { classifySmtpFailure } from '../services/smtp-outcome';
 import { applyNativeTracking, buildTrackingLinks } from '../services/email-tracking-html';
+import { buildTrackingBaseUrl } from '../services/email-headers.service';
 import { ensureSmtpSchema } from '../utils/ensure-smtp-schema';
 
 const connection = {
@@ -257,27 +258,21 @@ async function processEmailJob(job: Job<EmailJobData>) {
 
       const acceptedMessageId = info.messageId ?? protective.messageId;
       const smtpResponse = 'response' in info && typeof info.response === 'string' ? info.response : undefined;
-      await prisma.emailEvent.createMany({
-        data: [
-          {
-            campaignId,
-            recipientId,
-            email,
-            domain: emailDomain(email),
-            eventType: 'SENT',
-            messageId: acceptedMessageId,
-            metadata: { source: 'native', stage: 'smtp-accept' },
+      await prisma.emailEvent.create({
+        data: {
+          campaignId,
+          recipientId,
+          email,
+          domain: emailDomain(email),
+          eventType: 'SENT',
+          messageId: acceptedMessageId,
+          metadata: {
+            source: 'native',
+            stage: 'smtp-accept',
+            response: smtpResponse ?? null,
+            description: 'Receiving server accepted the message during SMTP. This is not an open or inbox confirmation.',
           },
-          {
-            campaignId,
-            recipientId,
-            email,
-            domain: emailDomain(email),
-            eventType: 'DELIVERED',
-            messageId: acceptedMessageId,
-            metadata: { source: 'native', stage: 'smtp-accept', response: smtpResponse ?? null },
-          },
-        ],
+        },
       });
 
       await prisma.campaign.update({
@@ -404,4 +399,10 @@ startSmtpTransportIdleSweep();
 void ensureSmtpSchema().catch((err) => {
   console.error('[schema] SMTP schema check failed', err);
 });
+const trackingBase = buildTrackingBaseUrl();
+if (!/^https:\/\//i.test(trackingBase) || /localhost|127\.0\.0\.1/i.test(trackingBase)) {
+  console.warn(
+    `[Worker] Tracking links use ${trackingBase}. Set TRACKING_BASE_URL to the public API origin so opens and clicks are recorded.`
+  );
+}
 console.log('[Worker] Email worker started');

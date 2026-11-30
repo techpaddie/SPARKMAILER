@@ -8,7 +8,9 @@ type TrackingSummary = {
   sent: number;
   delivered: number;
   opened: number;
+  openedTotal?: number;
   clicked: number;
+  clickedTotal?: number;
   unsubscribes: number;
   bounces: number;
   failures: number;
@@ -32,6 +34,8 @@ type TrackingEvent = {
   description?: string | null;
   severity?: string | null;
   responseCode?: number | null;
+  ip?: string | null;
+  userAgent?: string | null;
   eventType?: string;
 };
 
@@ -49,7 +53,10 @@ type TrackingResponse = {
     labels: { bouncesShort: string; bouncesDetail: string };
   };
   recentEvents: TrackingEvent[];
-  recentDeliveries: TrackingEvent[];
+  recentSent?: TrackingEvent[];
+  recentDeliveries?: TrackingEvent[];
+  recentOpens?: TrackingEvent[];
+  recentClicks?: TrackingEvent[];
   recentBounces: TrackingEvent[];
   recentFailures: TrackingEvent[];
   recentUnsubscribes: TrackingEvent[];
@@ -57,11 +64,13 @@ type TrackingResponse = {
   recentSuppressions: SuppressionItem[];
 };
 
-type TabId = 'activity' | 'deliveries' | 'bounces' | 'failures' | 'unsubscribes' | 'spam' | 'suppression';
+type TabId = 'activity' | 'sent' | 'opens' | 'clicks' | 'bounces' | 'failures' | 'unsubscribes' | 'spam' | 'suppression';
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'activity', label: 'Activity' },
-  { id: 'deliveries', label: 'Accepted' },
+  { id: 'sent', label: 'Sent' },
+  { id: 'opens', label: 'Opens' },
+  { id: 'clicks', label: 'Clicks' },
   { id: 'bounces', label: 'Bounces' },
   { id: 'failures', label: 'Failures' },
   { id: 'unsubscribes', label: 'Unsubscribes' },
@@ -88,14 +97,16 @@ export default function TrackingPage() {
       const { data } = await api.get('/dashboard/tracking');
       return data;
     },
-    { refetchInterval: 15_000, refetchOnWindowFocus: true }
+    { refetchInterval: 5_000, refetchIntervalInBackground: true, refetchOnWindowFocus: true }
   );
 
   const summary = data?.summary ?? {
     sent: 0,
     delivered: 0,
     opened: 0,
+    openedTotal: 0,
     clicked: 0,
+    clickedTotal: 0,
     unsubscribes: 0,
     bounces: 0,
     failures: 0,
@@ -105,7 +116,9 @@ export default function TrackingPage() {
 
   const rows = useMemo(() => {
     if (!data) return [];
-    if (activeTab === 'deliveries') return data.recentDeliveries ?? [];
+    if (activeTab === 'sent') return data.recentSent ?? data.recentDeliveries ?? [];
+    if (activeTab === 'opens') return data.recentOpens ?? [];
+    if (activeTab === 'clicks') return data.recentClicks ?? [];
     if (activeTab === 'bounces') return data.recentBounces ?? [];
     if (activeTab === 'failures') return data.recentFailures ?? [];
     if (activeTab === 'unsubscribes') return data.recentUnsubscribes ?? [];
@@ -140,14 +153,15 @@ export default function TrackingPage() {
     );
   }
 
-  const cards: { label: string; value: number; icon: string; tone?: string }[] = [
-    { label: 'Accepted', value: summary.delivered, icon: 'check_circle' },
+  const openRate = summary.sent > 0 ? Math.round((summary.opened / summary.sent) * 100) : null;
+  const cards: { label: string; value: number; hint?: string; icon: string; tone?: string }[] = [
+    { label: 'Sent', value: summary.sent, hint: 'Accepted by the receiving server', icon: 'mail' },
+    { label: 'Opens', value: summary.opened, hint: summary.openedTotal && summary.openedTotal !== summary.opened ? `${summary.openedTotal} image loads` : 'Unique recipients', icon: 'visibility' },
+    { label: 'Clicks', value: summary.clicked, hint: summary.clickedTotal && summary.clickedTotal !== summary.clicked ? `${summary.clickedTotal} clicks` : 'Unique recipients', icon: 'ads_click' },
     { label: 'Bounces', value: summary.bounces, icon: 'error', tone: 'text-amber-400' },
     { label: 'Failures', value: summary.failures, icon: 'cancel', tone: 'text-amber-400' },
-    { label: 'Spam reports', value: summary.spamReports, icon: 'report', tone: 'text-red-400' },
     { label: 'Unsubscribes', value: summary.unsubscribes, icon: 'unsubscribe' },
-    { label: 'Opens', value: summary.opened, icon: 'visibility' },
-    { label: 'Clicks', value: summary.clicked, icon: 'ads_click' },
+    { label: 'Spam reports', value: summary.spamReports, icon: 'report', tone: 'text-red-400' },
     { label: 'Suppressed', value: summary.suppressed, icon: 'shield' },
   ];
 
@@ -158,7 +172,8 @@ export default function TrackingPage() {
           <div>
             <h1 className="tactical-heading text-2xl">Tracking</h1>
             <p className="text-neutral-500 mt-1 font-medium">
-              Delivery, bounces, failures, unsubscribes, and spam reports recorded by SparkMailer.
+              Live activity from SMTP responses and from recipient opens, clicks, unsubscribes, and spam reports.
+              {openRate != null ? ` Open rate ${openRate}%.` : ''}
             </p>
           </div>
         </div>
@@ -176,6 +191,7 @@ export default function TrackingPage() {
                 <Icon name={card.icon} size={18} className="text-primary-500/70" /> {card.label}
               </div>
               <p className={`text-2xl font-heading font-bold mt-2 tracking-tight ${card.tone ?? 'text-neutral-100'}`}>{card.value}</p>
+              {card.hint && <p className="text-xs text-neutral-500 mt-1">{card.hint}</p>}
             </div>
           ))}
         </div>
@@ -291,6 +307,7 @@ export default function TrackingPage() {
                 ['Severity', selectedEvent.severity ?? '—'],
                 ['SMTP code', selectedEvent.responseCode != null ? String(selectedEvent.responseCode) : '—'],
                 ['Message ID', selectedEvent.messageId ?? '—'],
+                ['IP address', selectedEvent.ip ?? '—'],
                 ['Detail', selectedEvent.reason ?? '—'],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-lg bg-surface-700/60 border border-white/[0.08] p-4">

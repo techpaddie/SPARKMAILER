@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { prisma } from '../../utils/prisma';
 import { verifyUnsubscribeToken } from '../../services/email-headers.service';
 import { verifyClickTarget } from '../../services/email-tracking-html';
+import { publishCampaignTouch } from '../../realtime/publisher';
 
 const PIXEL_GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 
@@ -36,6 +37,14 @@ function sendPixel(res: Response) {
   res.status(200).send(PIXEL_GIF);
 }
 
+function clientMeta(req: Request) {
+  const forwarded = req.headers['x-forwarded-for'];
+  const ipHeader = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  const ip = (ipHeader?.split(',')[0] || req.ip || '').trim() || null;
+  const userAgent = req.get('user-agent')?.slice(0, 400) || null;
+  return { ip, userAgent };
+}
+
 export async function openPixel(req: Request, res: Response) {
   const d = String(req.query.d || '');
   const s = String(req.query.s || '');
@@ -58,16 +67,22 @@ export async function openPixel(req: Request, res: Response) {
   });
 
   if (!recent) {
-    await prisma.emailEvent.create({
-      data: {
-        campaignId: resolved.campaignId,
-        recipientId: resolved.recipientId,
-        email: resolved.email,
-        domain: resolved.email.split('@')[1]?.toLowerCase(),
-        eventType: 'OPENED',
-        metadata: { source: 'native', stage: 'open' },
-      },
-    });
+    const meta = clientMeta(req);
+    try {
+      await prisma.emailEvent.create({
+        data: {
+          campaignId: resolved.campaignId,
+          recipientId: resolved.recipientId,
+          email: resolved.email,
+          domain: resolved.email.split('@')[1]?.toLowerCase(),
+          eventType: 'OPENED',
+          metadata: { source: 'native', stage: 'open', ip: meta.ip, userAgent: meta.userAgent },
+        },
+      });
+      publishCampaignTouch(resolved.userId, resolved.campaignId);
+    } catch (err) {
+      console.error('[track] open record failed', err);
+    }
   }
 
   sendPixel(res);
@@ -84,16 +99,42 @@ export async function clickRedirect(req: Request, res: Response) {
 
   const resolved = await resolveToken(d, s);
   if (resolved?.campaignId) {
-    await prisma.emailEvent.create({
-      data: {
-        campaignId: resolved.campaignId,
-        recipientId: resolved.recipientId,
-        email: resolved.email,
-        domain: resolved.email.split('@')[1]?.toLowerCase(),
-        eventType: 'CLICKED',
-        metadata: { source: 'native', stage: 'click', url: target },
-      },
-    });
+    const since = new Date(Date.now() - 60_000);
+    try {
+      const recent = await prisma.emailEvent.findFirst({
+        where: {
+          campaignId: resolved.campaignId,
+          email: resolved.email,
+          eventType: 'CLICKED',
+          createdAt: { gte: since },
+          ...(resolved.recipientId ? { recipientId: resolved.recipientId } : {}),
+          metadata: { path: ['url'], equals: target },
+        },
+        select: { id: true },
+      });
+      if (!recent) {
+        const meta = clientMeta(req);
+        await prisma.emailEvent.create({
+          data: {
+            campaignId: resolved.campaignId,
+            recipientId: resolved.recipientId,
+            email: resolved.email,
+            domain: resolved.email.split('@')[1]?.toLowerCase(),
+            eventType: 'CLICKED',
+            metadata: {
+              source: 'native',
+              stage: 'click',
+              url: target,
+              ip: meta.ip,
+              userAgent: meta.userAgent,
+            },
+          },
+        });
+        publishCampaignTouch(resolved.userId, resolved.campaignId);
+      }
+    } catch (err) {
+      console.error('[track] click record failed', err);
+    }
   }
 
   res.redirect(302, target);
