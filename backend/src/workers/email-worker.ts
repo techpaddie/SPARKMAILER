@@ -16,6 +16,7 @@ import {
 import { publishCampaignTouch } from '../realtime/publisher';
 import { classifySmtpFailure } from '../services/smtp-outcome';
 import { applyNativeTracking, buildTrackingLinks } from '../services/email-tracking-html';
+import { htmlToPlainText, looksLikeHtml, plainTextToEmailHtml } from '../services/email-body';
 import { buildTrackingBaseUrl } from '../services/email-headers.service';
 import { ensureSmtpSchema } from '../utils/ensure-smtp-schema';
 
@@ -174,19 +175,9 @@ async function processEmailJob(job: Job<EmailJobData>) {
   const effectiveFromEmail = fromEmail;
   const effectiveFromName = fromName ?? undefined;
 
-  const textFallback =
-    (text && text.trim()) ||
-    html
-      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&amp;/gi, '&')
-      .replace(/&lt;/gi, '<')
-      .replace(/&gt;/gi, '>')
-      .replace(/\s+/g, ' ')
-      .trim() ||
-    undefined;
+  const plainSource = !text?.trim() && html.trim() && !looksLikeHtml(html) ? html : null;
+  const htmlForSend = plainSource ? plainTextToEmailHtml(plainSource) : html;
+  const textFallback = (text && text.trim()) || plainSource || htmlToPlainText(htmlForSend) || undefined;
 
   const protective = buildProtectiveHeaders({
     userId,
@@ -199,7 +190,7 @@ async function processEmailJob(job: Job<EmailJobData>) {
   });
 
   const tracked = applyNativeTracking(
-    html,
+    htmlForSend,
     textFallback,
     buildTrackingLinks({
       u: userId,

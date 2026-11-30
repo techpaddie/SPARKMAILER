@@ -9,6 +9,7 @@ import { emptyCampaignProgress, progressFromStatusRows } from '../../services/ca
 import { emptyEngagement, engagementForCampaigns } from '../../services/email-activity';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import { zodErrorMessage } from '../../utils/zod-error';
+import { resolveCampaignMessage, type BodyFormat } from '../../services/email-body';
 
 const attachmentSchema = z.object({
   filename: z.string().min(1),
@@ -22,6 +23,7 @@ const createSchema = z.object({
   listId: z.string().uuid(),
   templateId: z.string().uuid().optional(),
   customHtml: z.string().optional(),
+  bodyFormat: z.enum(['text', 'html']).optional(),
   replyTo: z.string().email().optional().or(z.literal('')),
   scheduledAt: z.string().datetime().optional(),
   attachments: z.array(attachmentSchema).max(10).optional(),
@@ -31,6 +33,7 @@ const updateSchema = z.object({
   name: z.string().min(1).optional(),
   subject: z.string().min(1).optional(),
   customHtml: z.string().optional(),
+  bodyFormat: z.enum(['text', 'html']).optional(),
   replyTo: z.string().email().optional().or(z.literal('')),
 });
 
@@ -41,7 +44,7 @@ export async function create(req: AuthenticatedRequest, res: Response) {
     return;
   }
 
-  const { name, subject, listId, templateId, customHtml, replyTo, scheduledAt, attachments } = parsed.data;
+  const { name, subject, listId, templateId, customHtml, bodyFormat, replyTo, scheduledAt, attachments } = parsed.data;
   const userId = req.user!.id;
 
   const list = await prisma.list.findFirst({ where: { id: listId, userId } });
@@ -54,18 +57,32 @@ export async function create(req: AuthenticatedRequest, res: Response) {
     where: { listId },
   });
 
+  const typedBody = customHtml?.trim() ?? '';
   let htmlContent = '';
-  if (customHtml && customHtml.trim()) {
-    htmlContent = customHtml.trim();
+  let storedFormat: BodyFormat | undefined;
+  if (typedBody) {
+    htmlContent = typedBody;
+    storedFormat = bodyFormat === 'html' ? 'html' : 'text';
   } else if (templateId) {
     const template = await prisma.template.findFirst({
       where: { id: templateId, userId },
     });
-    if (template) htmlContent = template.htmlContent;
+    if (template) {
+      htmlContent = template.htmlContent;
+      storedFormat = 'html';
+    }
   }
 
-  const metadata: { htmlContent?: string; replyTo?: string; attachments?: { filename: string; contentType: string; content: string }[] } = {};
-  if (htmlContent) metadata.htmlContent = htmlContent;
+  const metadata: {
+    htmlContent?: string;
+    bodyFormat?: BodyFormat;
+    replyTo?: string;
+    attachments?: { filename: string; contentType: string; content: string }[];
+  } = {};
+  if (htmlContent) {
+    metadata.htmlContent = htmlContent;
+    if (storedFormat) metadata.bodyFormat = storedFormat;
+  }
   if (replyTo?.trim()) metadata.replyTo = replyTo.trim();
   if (attachments?.length) metadata.attachments = attachments;
 
@@ -204,11 +221,17 @@ export async function startCampaign(req: AuthenticatedRequest, res: Response) {
     include: { contact: true },
   });
 
-  const metadata = campaign.metadata as { htmlContent?: string; replyTo?: string; attachments?: { filename: string; contentType: string; content: string }[] } | null;
-  const html =
-    (metadata?.htmlContent && metadata.htmlContent.trim()) ||
-    campaign.template?.htmlContent ||
-    '<p>No content</p>';
+  const metadata = campaign.metadata as {
+    htmlContent?: string;
+    bodyFormat?: BodyFormat;
+    replyTo?: string;
+    attachments?: { filename: string; contentType: string; content: string }[];
+  } | null;
+  const message = resolveCampaignMessage({
+    customBody: metadata?.htmlContent,
+    bodyFormat: metadata?.bodyFormat,
+    templateHtml: campaign.template?.htmlContent,
+  });
   const replyTo = metadata?.replyTo?.trim() || primary.fromEmail;
   const attachments = metadata?.attachments?.length ? metadata.attachments : undefined;
 
@@ -219,7 +242,8 @@ export async function startCampaign(req: AuthenticatedRequest, res: Response) {
       contactId: r.contactId,
       email: r.contact.email,
       subject: campaign.subject,
-      html,
+      html: message.html,
+      text: message.text,
       fromEmail: primary.fromEmail,
       fromName: primary.fromName ?? undefined,
       replyTo,
@@ -305,11 +329,17 @@ export async function resumeCampaign(req: AuthenticatedRequest, res: Response) {
     include: { contact: true },
   });
 
-  const metadata = campaign.metadata as { htmlContent?: string; replyTo?: string; attachments?: { filename: string; contentType: string; content: string }[] } | null;
-  const html =
-    (metadata?.htmlContent && metadata.htmlContent.trim()) ||
-    campaign.template?.htmlContent ||
-    '<p>No content</p>';
+  const metadata = campaign.metadata as {
+    htmlContent?: string;
+    bodyFormat?: BodyFormat;
+    replyTo?: string;
+    attachments?: { filename: string; contentType: string; content: string }[];
+  } | null;
+  const message = resolveCampaignMessage({
+    customBody: metadata?.htmlContent,
+    bodyFormat: metadata?.bodyFormat,
+    templateHtml: campaign.template?.htmlContent,
+  });
   const replyTo = metadata?.replyTo?.trim() || primary.fromEmail;
   const attachments = metadata?.attachments?.length ? metadata.attachments : undefined;
 
@@ -320,7 +350,8 @@ export async function resumeCampaign(req: AuthenticatedRequest, res: Response) {
       contactId: r.contactId,
       email: r.contact.email,
       subject: campaign.subject,
-      html,
+      html: message.html,
+      text: message.text,
       fromEmail: primary.fromEmail,
       fromName: primary.fromName ?? undefined,
       replyTo,
@@ -365,11 +396,12 @@ export async function updateCampaign(req: AuthenticatedRequest, res: Response) {
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   if (parsed.data.subject !== undefined) data.subject = parsed.data.subject;
 
-  if (parsed.data.customHtml !== undefined || parsed.data.replyTo !== undefined) {
-    const prevMeta = (campaign.metadata as { htmlContent?: string; replyTo?: string } | null) || {};
+  if (parsed.data.customHtml !== undefined || parsed.data.bodyFormat !== undefined || parsed.data.replyTo !== undefined) {
+    const prevMeta = (campaign.metadata as { htmlContent?: string; bodyFormat?: BodyFormat; replyTo?: string } | null) || {};
     data.metadata = {
       ...prevMeta,
       ...(parsed.data.customHtml !== undefined ? { htmlContent: parsed.data.customHtml } : {}),
+      ...(parsed.data.bodyFormat !== undefined ? { bodyFormat: parsed.data.bodyFormat } : {}),
       ...(parsed.data.replyTo !== undefined ? { replyTo: parsed.data.replyTo || undefined } : {}),
     };
   }

@@ -10,9 +10,14 @@ const CAMPAIGN_PAGE_SIZE = 50;
 
 type CampaignMetadata = {
   htmlContent?: string;
+  bodyFormat?: 'text' | 'html';
   replyTo?: string;
   attachments?: { filename: string; contentType: string; content?: string }[];
 };
+
+function messageLooksLikeHtml(value: string): boolean {
+  return /<\/?(?:p|br|div|span|html|body|table|tr|td|a|h[1-6]|ul|ol|li|img|strong|em|b|i|blockquote|style|head)\b/i.test(value);
+}
 
 /** Campaign row from GET /campaigns (list). */
 type CampaignListItem = {
@@ -149,6 +154,7 @@ export default function CampaignsPage() {
   const [listId, setListId] = useState('');
   const [templateId, setTemplateId] = useState('');
   const [customHtml, setCustomHtml] = useState('');
+  const [bodyFormat, setBodyFormat] = useState<'text' | 'html'>('text');
   const [replyTo, setReplyTo] = useState('');
   const [attachmentFiles, setAttachmentFiles] = useState<File[]>([]);
   const [createError, setCreateError] = useState('');
@@ -465,6 +471,7 @@ export default function CampaignsPage() {
       listId: string;
       templateId?: string;
       customHtml?: string;
+      bodyFormat?: 'text' | 'html';
       replyTo?: string;
       attachments?: { filename: string; contentType: string; content: string }[];
     }) => api.post('/campaigns', payload),
@@ -473,7 +480,7 @@ export default function CampaignsPage() {
         queryClient.invalidateQueries(['campaigns']);
         setCreateOpen(false);
         setName(''); setSubject(''); setListId(''); setTemplateId('');
-        setCustomHtml(''); setReplyTo(''); setAttachmentFiles([]); setCreateError('');
+        setCustomHtml(''); setBodyFormat('text'); setReplyTo(''); setAttachmentFiles([]); setCreateError('');
         setToast({ type: 'success', message: 'Campaign created. Press "Start Campaign" to send.' });
       },
       onError: (err: { response?: { data?: { error?: unknown } } }) => {
@@ -602,6 +609,10 @@ export default function CampaignsPage() {
       setCreateError('Name, subject, and list are required');
       return;
     }
+    if (!customHtml.trim() && !templateId) {
+      setCreateError('Write a message, or select an HTML template.');
+      return;
+    }
     if (attachmentFiles.length > MAX_ATTACHMENTS) {
       setCreateError(`Maximum ${MAX_ATTACHMENTS} attachments allowed.`);
       return;
@@ -611,6 +622,7 @@ export default function CampaignsPage() {
         name: name.trim(), subject: subject.trim(), listId,
         templateId: templateId || undefined,
         customHtml: customHtml.trim() || undefined,
+        bodyFormat: customHtml.trim() ? bodyFormat : undefined,
         replyTo: replyTo.trim() || undefined,
         attachments: attachmentsBase64?.length ? attachmentsBase64 : undefined,
       });
@@ -718,7 +730,7 @@ export default function CampaignsPage() {
             >
               <div className="p-6 border-b border-white/[0.08]">
                 <h2 className="font-heading font-semibold text-xl text-neutral-100 tracking-tight">Create campaign</h2>
-                <p className="tactical-label mt-1 normal-case text-neutral-500">Use a template or custom HTML. Select a list to send to.</p>
+                <p className="tactical-label mt-1 normal-case text-neutral-500">Write the email in normal text. Choose a template only when you want an HTML design.</p>
               </div>
               <form onSubmit={handleCreate} className="p-6 space-y-4">
                 <div>
@@ -771,8 +783,46 @@ export default function CampaignsPage() {
                   )}
                 </div>
                 <div>
-                  <label className="tactical-label mb-1.5 normal-case text-neutral-400">Custom HTML (optional, overrides template)</label>
-                  <textarea value={customHtml} onChange={(e) => setCustomHtml(e.target.value)} placeholder="<p>Your email body HTML...</p>" rows={6} className="tactical-input px-4 py-3 rounded font-mono text-sm" />
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <label className="tactical-label normal-case text-neutral-400 mb-0">Email message</label>
+                    <div className="flex rounded border border-white/10 overflow-hidden text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setBodyFormat('text')}
+                        className={`px-3 py-1.5 ${bodyFormat === 'text' ? 'bg-primary-600 text-white' : 'bg-surface-800 text-neutral-400'}`}
+                      >
+                        Normal text
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBodyFormat('html')}
+                        className={`px-3 py-1.5 ${bodyFormat === 'html' ? 'bg-primary-600 text-white' : 'bg-surface-800 text-neutral-400'}`}
+                      >
+                        Custom HTML
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    value={customHtml}
+                    onChange={(e) => setCustomHtml(e.target.value)}
+                    placeholder={bodyFormat === 'text'
+                      ? 'Write or paste your email. Press Enter for a new line, and leave a blank line between paragraphs.'
+                      : '<p>Your email body HTML...</p>'}
+                    rows={12}
+                    className={`tactical-input px-4 py-3 rounded text-sm leading-relaxed ${bodyFormat === 'html' ? 'font-mono' : 'font-sans whitespace-pre-wrap'}`}
+                  />
+                  <p className="text-xs text-neutral-500 mt-2">
+                    {bodyFormat === 'text'
+                      ? 'Line breaks and blank lines are kept in the email recipients receive.'
+                      : 'Custom HTML is sent as written. Use this only for a designed HTML message.'}
+                    {templateId && !customHtml.trim() ? ' The selected template will be sent.' : ''}
+                    {templateId && customHtml.trim() ? ' This message is sent instead of the template.' : ''}
+                  </p>
+                  {bodyFormat === 'text' && customHtml.trim() && (
+                    <div className="mt-3 rounded border border-white/10 bg-white text-neutral-900 p-4 text-sm leading-relaxed whitespace-pre-wrap break-words">
+                      {customHtml}
+                    </div>
+                  )}
                 </div>
                 {createError && <p className="text-red-400 text-sm">{createError}</p>}
                 <div className="flex gap-2 pt-2">
@@ -1217,7 +1267,9 @@ export default function CampaignsPage() {
                     </div>
                     <div className="rounded-lg bg-surface-700/40 border border-white/[0.06] p-4">
                       <p className="tactical-label text-neutral-500 normal-case mb-1">Template</p>
-                      <p className="text-neutral-100 font-medium">{campaignDetail.template?.name ?? '— (custom HTML only)'}</p>
+                      <p className="text-neutral-100 font-medium">
+                        {campaignDetail.template?.name ?? (campaignDetail.metadata?.bodyFormat === 'html' ? '— (custom HTML)' : '— (normal text)')}
+                      </p>
                     </div>
                     <div className="rounded-lg bg-surface-700/40 border border-white/[0.06] p-4">
                       <p className="tactical-label text-neutral-500 normal-case mb-1">Reply-To</p>
@@ -1256,10 +1308,17 @@ export default function CampaignsPage() {
                   <div className="rounded-lg bg-surface-700/40 border border-white/[0.06] p-4">
                     <p className="tactical-label text-neutral-500 normal-case mb-2">Email body</p>
                     {campaignDetail.metadata?.htmlContent?.trim() ? (
+                      campaignDetail.metadata.bodyFormat === 'html' || (campaignDetail.metadata.bodyFormat !== 'text' && messageLooksLikeHtml(campaignDetail.metadata.htmlContent)) ? (
                       <>
                         <p className="text-xs text-neutral-500 mb-2 font-sans">Custom HTML</p>
                         <div className="max-h-72 overflow-auto rounded border border-white/10 bg-white text-neutral-900 p-3 text-sm leading-relaxed break-words [&_a]:text-blue-700 [&_img]:max-w-full" dangerouslySetInnerHTML={{ __html: campaignDetail.metadata.htmlContent }} />
                       </>
+                      ) : (
+                      <>
+                        <p className="text-xs text-neutral-500 mb-2 font-sans">Normal text</p>
+                        <div className="max-h-72 overflow-auto rounded border border-white/10 bg-white text-neutral-900 p-4 text-sm leading-relaxed whitespace-pre-wrap break-words">{campaignDetail.metadata.htmlContent}</div>
+                      </>
+                      )
                     ) : campaignDetail.template?.htmlContent?.trim() ? (
                       <>
                         <p className="text-xs text-neutral-500 mb-2 font-sans">From template "{campaignDetail.template.name}"</p>
