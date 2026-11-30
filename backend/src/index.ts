@@ -1,3 +1,4 @@
+import './utils/express-async';
 import 'dotenv/config';
 import http from 'http';
 import express from 'express';
@@ -21,6 +22,9 @@ import unsubscribeRoutes from './modules/unsubscribe/unsubscribe.routes';
 import trackingRoutes from './modules/tracking/tracking.routes';
 import { attachWebSocketGateway, broadcastToUser } from './realtime/ws-gateway';
 import { startRealtimeRedisSubscriber } from './realtime/redis-subscriber';
+import { assertEncryptionRoundTrip } from './utils/crypto';
+import { mapClientError } from './utils/client-error';
+import { ensureSmtpSchema } from './utils/ensure-smtp-schema';
 
 const app = express();
 
@@ -80,9 +84,14 @@ app.use('/api/public/status', publicStatusRoutes);
 app.use('/unsubscribe', unsubscribeRoutes);
 app.use('/track', trackingRoutes);
 
-app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error(err);
-  res.status(500).json({ error: 'Internal server error' });
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  const mapped = mapClientError(err);
+  res.status(mapped.status).json({ error: mapped.message });
 });
 
 const server = http.createServer(app);
@@ -91,7 +100,22 @@ startRealtimeRedisSubscriber((userId, message) => {
   broadcastToUser(userId, message);
 });
 
-server.listen(env.PORT, () => {
-  console.log(`[API] Server running on port ${env.PORT}`);
-  console.log(`[API] WebSocket gateway at ws://localhost:${env.PORT}/ws`);
-});
+async function start() {
+  try {
+    assertEncryptionRoundTrip();
+    console.log('[crypto] Encryption round-trip ok');
+  } catch (err) {
+    console.error('[crypto] Encryption check failed', err);
+  }
+  try {
+    await ensureSmtpSchema();
+  } catch (err) {
+    console.error('[schema] SMTP schema check failed', err);
+  }
+  server.listen(env.PORT, () => {
+    console.log(`[API] Server running on port ${env.PORT}`);
+    console.log(`[API] WebSocket gateway at ws://localhost:${env.PORT}/ws`);
+  });
+}
+
+void start();

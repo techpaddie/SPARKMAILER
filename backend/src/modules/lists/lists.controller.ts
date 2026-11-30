@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../utils/prisma';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import { parseImportEmailCandidates } from '../../utils/email-import-validation';
+import { zodErrorMessage } from '../../utils/zod-error';
 
 const createListSchema = z.object({
   name: z.string().min(1),
@@ -38,7 +39,7 @@ export async function getOne(req: AuthenticatedRequest, res: Response) {
 export async function create(req: AuthenticatedRequest, res: Response) {
   const parsed = createListSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
     return;
   }
   const list = await prisma.list.create({
@@ -55,7 +56,7 @@ export async function update(req: AuthenticatedRequest, res: Response) {
   const { id } = req.params;
   const parsed = createListSchema.partial().safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
     return;
   }
   const existing = await prisma.list.findFirst({

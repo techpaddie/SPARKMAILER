@@ -60,9 +60,9 @@ export async function getPublicStatusSummary(): Promise<PublicStatusResponse> {
     checkDatabase(),
     checkRedis(),
     emailQueue.getJobCounts().catch(() => ({ waiting: 0, active: 0 })),
-    prisma.smtpServer.count({ where: { isActive: true } }),
-    prisma.smtpServer.count({ where: { isActive: true, healthScore: { gte: 30 } } }),
-    prisma.maintenanceState.findFirst({ orderBy: { updatedAt: 'desc' } }),
+    prisma.smtpServer.count({ where: { isActive: true } }).catch(() => 0),
+    prisma.smtpServer.count({ where: { isActive: true, healthScore: { gte: 30 } } }).catch(() => 0),
+    prisma.maintenanceState.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null),
   ]);
 
   const waiting = jobCounts.waiting ?? 0;

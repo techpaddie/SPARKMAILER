@@ -2,6 +2,8 @@ import { Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../utils/prisma';
 import { decrypt, encrypt } from '../../utils/crypto';
+import { mapClientError } from '../../utils/client-error';
+import { zodErrorMessage } from '../../utils/zod-error';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import nodemailer from 'nodemailer';
 import { resolveTxt } from 'dns/promises';
@@ -10,13 +12,13 @@ import { smtpRotationService } from '../../services/smtp-rotation.service';
 import { extractNodemailerSmtpMeta } from '../../utils/nodemailer-error-meta';
 
 const createSchema = z.object({
-  name: z.string().min(1),
-  host: z.string().min(1),
-  port: z.number().min(1).max(65535),
+  name: z.string().trim().min(1, 'Name is required'),
+  host: z.string().trim().min(1, 'Host is required'),
+  port: z.coerce.number({ invalid_type_error: 'Port must be a number from 1 to 65535' }).int().min(1).max(65535),
   secure: z.boolean().optional(),
-  username: z.string().min(1),
-  password: z.string().min(1),
-  fromEmail: z.string().email(),
+  username: z.string().trim().min(1, 'Username is required'),
+  password: z.string().min(1, 'Password is required'),
+  fromEmail: z.string().trim().email('From email must be a valid email address'),
   fromName: z.string().optional(),
   weight: z.coerce.number().int().min(1).max(1000).optional(),
   sendDelayMs: z.coerce.number().int().min(0).max(120_000).optional(),
@@ -24,6 +26,13 @@ const createSchema = z.object({
   /** When false, server is not used for campaigns or rotation (SMTP test still works). */
   bulkSendEnabled: z.boolean().optional(),
 });
+
+function fail(res: Response, err: unknown) {
+  console.error(err);
+  if (res.headersSent) return;
+  const mapped = mapClientError(err);
+  res.status(mapped.status).json({ error: mapped.message });
+}
 
 const updateSchema = createSchema.partial();
 
@@ -62,11 +71,15 @@ function toPublic(server: {
 }
 
 export async function list(req: AuthenticatedRequest, res: Response) {
-  const servers = await prisma.smtpServer.findMany({
-    where: { userId: req.user!.id },
-    orderBy: { healthScore: 'desc' },
-  });
-  res.json(servers.map((s) => toPublic(s)));
+  try {
+    const servers = await prisma.smtpServer.findMany({
+      where: { userId: req.user!.id },
+      orderBy: { healthScore: 'desc' },
+    });
+    res.json(servers.map((s) => toPublic(s)));
+  } catch (err) {
+    fail(res, err);
+  }
 }
 
 export async function getOne(req: AuthenticatedRequest, res: Response) {
@@ -84,46 +97,51 @@ export async function getOne(req: AuthenticatedRequest, res: Response) {
 export async function create(req: AuthenticatedRequest, res: Response) {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
     return;
   }
-  const passwordEnc = encrypt(parsed.data.password);
-  const server = await prisma.smtpServer.create({
-    data: {
-      userId: req.user!.id,
-      name: parsed.data.name,
-      host: parsed.data.host,
-      port: parsed.data.port,
-      secure: parsed.data.secure ?? false,
-      username: parsed.data.username,
-      passwordEnc,
-      fromEmail: parsed.data.fromEmail,
-      fromName: parsed.data.fromName ?? null,
-      weight: parsed.data.weight ?? 10,
-      sendDelayMs: parsed.data.sendDelayMs ?? 0,
-      maxSendsPerMinute: parsed.data.maxSendsPerMinute ?? 0,
-      bulkSendEnabled: parsed.data.bulkSendEnabled ?? true,
-    },
-  });
-  res.status(201).json(toPublic(server));
+  try {
+    const passwordEnc = encrypt(parsed.data.password);
+    const server = await prisma.smtpServer.create({
+      data: {
+        userId: req.user!.id,
+        name: parsed.data.name,
+        host: parsed.data.host,
+        port: parsed.data.port,
+        secure: parsed.data.secure ?? false,
+        username: parsed.data.username,
+        passwordEnc,
+        fromEmail: parsed.data.fromEmail,
+        fromName: parsed.data.fromName ?? null,
+        weight: parsed.data.weight ?? 10,
+        sendDelayMs: parsed.data.sendDelayMs ?? 0,
+        maxSendsPerMinute: parsed.data.maxSendsPerMinute ?? 0,
+        bulkSendEnabled: parsed.data.bulkSendEnabled ?? true,
+      },
+    });
+    res.status(201).json(toPublic(server));
+  } catch (err) {
+    fail(res, err);
+  }
 }
 
 export async function update(req: AuthenticatedRequest, res: Response) {
   const { id } = req.params;
   const parsed = updateSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
     return;
   }
-  const existing = await prisma.smtpServer.findFirst({
-    where: { id, userId: req.user!.id },
-  });
-  if (!existing) {
-    res.status(404).json({ error: 'SMTP server not found' });
-    return;
-  }
-  const { password, ...rest } = parsed.data;
-  const updateData: {
+  try {
+    const existing = await prisma.smtpServer.findFirst({
+      where: { id, userId: req.user!.id },
+    });
+    if (!existing) {
+      res.status(404).json({ error: 'SMTP server not found' });
+      return;
+    }
+    const { password, ...rest } = parsed.data;
+    const updateData: {
     name?: string;
     host?: string;
     port?: number;
@@ -135,42 +153,45 @@ export async function update(req: AuthenticatedRequest, res: Response) {
     sendDelayMs?: number;
     maxSendsPerMinute?: number;
     bulkSendEnabled?: boolean;
-    passwordEnc?: string;
-  } = { ...rest };
-  if (password) {
-    updateData.passwordEnc = encrypt(password);
-  }
-  /** Only keys present in the JSON body count (avoids treating omitted fields as updates). */
-  function bodyHas(key: keyof typeof rest): boolean {
-    return Object.prototype.hasOwnProperty.call(rest, key);
-  }
-  const connectionTouched =
-    password !== undefined ||
-    bodyHas('host') ||
-    bodyHas('port') ||
-    bodyHas('username') ||
-    bodyHas('secure') ||
-    bodyHas('fromEmail') ||
-    bodyHas('fromName') ||
-    bodyHas('name');
+      passwordEnc?: string;
+    } = { ...rest };
+    if (password) {
+      updateData.passwordEnc = encrypt(password);
+    }
+    /** Only keys present in the JSON body count (avoids treating omitted fields as updates). */
+    function bodyHas(key: keyof typeof rest): boolean {
+      return Object.prototype.hasOwnProperty.call(rest, key);
+    }
+    const connectionTouched =
+      password !== undefined ||
+      bodyHas('host') ||
+      bodyHas('port') ||
+      bodyHas('username') ||
+      bodyHas('secure') ||
+      bodyHas('fromEmail') ||
+      bodyHas('fromName') ||
+      bodyHas('name');
 
-  const server = await prisma.smtpServer.update({
-    where: { id },
-    data: {
-      ...updateData,
-      ...(connectionTouched
-        ? {
-            isActive: true,
-            healthScore: 100,
-            failureCount: 0,
-            bounceCount: 0,
-            avgResponseMs: 0,
-            lastHealthAt: new Date(),
-          }
-        : {}),
-    },
-  });
-  res.json(toPublic(server));
+    const server = await prisma.smtpServer.update({
+      where: { id },
+      data: {
+        ...updateData,
+        ...(connectionTouched
+          ? {
+              isActive: true,
+              healthScore: 100,
+              failureCount: 0,
+              bounceCount: 0,
+              avgResponseMs: 0,
+              lastHealthAt: new Date(),
+            }
+          : {}),
+      },
+    });
+    res.json(toPublic(server));
+  } catch (err) {
+    fail(res, err);
+  }
 }
 
 export async function remove(req: AuthenticatedRequest, res: Response) {
@@ -236,7 +257,17 @@ async function bestEffortTxt(name: string) {
 export async function testStream(req: AuthenticatedRequest, res: Response) {
   const parsed = testStreamSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
+    return;
+  }
+
+  const userId = req.user!.id;
+  const { smtpServerId, toEmail } = parsed.data;
+  const subject = parsed.data.subject?.trim() || 'SparkMailer SMTP Test';
+
+  const smtp = await prisma.smtpServer.findFirst({ where: { id: smtpServerId, userId } });
+  if (!smtp) {
+    res.status(404).json({ error: 'SMTP server not found' });
     return;
   }
 
@@ -246,16 +277,6 @@ export async function testStream(req: AuthenticatedRequest, res: Response) {
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   (res as Response & { flushHeaders?: () => void }).flushHeaders?.();
-
-  const userId = req.user!.id;
-  const { smtpServerId, toEmail } = parsed.data;
-  const subject = parsed.data.subject?.trim() || 'SparkMailer SMTP Test';
-
-  const smtp = await prisma.smtpServer.findFirst({ where: { id: smtpServerId, userId } });
-  if (!smtp) {
-    res.status(404).end();
-    return;
-  }
 
   const startedAt = Date.now();
   const ts = () => new Date().toISOString();
@@ -276,18 +297,18 @@ export async function testStream(req: AuthenticatedRequest, res: Response) {
     else writeLog(res, { ts: ts(), level: 'warn', step: 'dns', message: 'No DMARC record found (recommended for authentication and reporting).' });
   }
 
-  const transporter = nodemailer.createTransport({
-    host: smtp.host,
-    port: smtp.port,
-    secure: smtp.secure,
-    auth: { user: smtp.username, pass: decrypt(smtp.passwordEnc) },
-    tls: { minVersion: 'TLSv1.2' },
-    connectionTimeout: 20_000,
-    greetingTimeout: 20_000,
-    socketTimeout: 45_000,
-  });
-
   try {
+    const transporter = nodemailer.createTransport({
+      host: smtp.host,
+      port: smtp.port,
+      secure: smtp.secure,
+      auth: { user: smtp.username, pass: decrypt(smtp.passwordEnc) },
+      tls: { minVersion: 'TLSv1.2' },
+      connectionTimeout: 20_000,
+      greetingTimeout: 20_000,
+      socketTimeout: 45_000,
+    });
+
     writeLog(res, { ts: ts(), level: 'info', step: 'connect', message: 'Connecting to SMTP server…' });
     await transporter.verify();
     writeLog(res, { ts: ts(), level: 'success', step: 'connect', message: 'SMTP connection verified (handshake + auth ok).' });

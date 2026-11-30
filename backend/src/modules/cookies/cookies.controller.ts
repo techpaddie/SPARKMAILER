@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { env } from '../../config';
 import { prisma } from '../../utils/prisma';
 import type { AuthenticatedRequest } from '../../middleware/types';
+import { zodErrorMessage } from '../../utils/zod-error';
 
 const consentSchema = z.object({
   consentVersion: z.string().default('v1'),
@@ -53,7 +54,7 @@ function getClientIp(req: AuthenticatedRequest): string | null {
 export async function captureConsent(req: AuthenticatedRequest, res: Response) {
   const parsed = consentSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
     return;
   }
 

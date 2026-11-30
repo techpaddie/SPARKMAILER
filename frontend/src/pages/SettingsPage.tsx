@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api } from '../services/api';
+import { api, apiErrorMessage } from '../services/api';
 import Icon from '../components/Icon';
 import { ScrollableListRegion } from '../components/ScrollableListRegion';
 import DeliverabilityChecklist from '../components/DeliverabilityChecklist';
@@ -228,12 +228,8 @@ export default function SettingsPage() {
         setSmtpForm({ name: '', host: '', port: '587', secure: false, username: '', password: '', fromEmail: '', fromName: '', weight: '10', sendDelayMs: '0', maxSendsPerMinute: '0' });
         setSmtpError('');
       },
-      onError: (err: { response?: { data?: { error?: unknown } } }) => {
-        const raw = err.response?.data?.error;
-        const msg = typeof raw === 'string' ? raw : (raw && typeof raw === 'object' && !Array.isArray(raw) && 'formErrors' in raw
-          ? ((raw as { formErrors?: string[] }).formErrors?.[0] ?? Object.values((raw as { fieldErrors?: Record<string, string[]> }).fieldErrors ?? {}).flat()[0])
-          : raw && typeof raw === 'object' && !Array.isArray(raw) ? (Object.values(raw as Record<string, unknown>).flat().flat().filter(Boolean)[0] as string) : null);
-        setSmtpError(msg || 'Failed to add SMTP server');
+      onError: (err: unknown) => {
+        setSmtpError(apiErrorMessage(err, 'Failed to add SMTP server'));
       },
     }
   );
@@ -248,12 +244,8 @@ export default function SettingsPage() {
         setSmtpForm({ name: '', host: '', port: '587', secure: false, username: '', password: '', fromEmail: '', fromName: '', weight: '10', sendDelayMs: '0', maxSendsPerMinute: '0' });
         setSmtpError('');
       },
-      onError: (err: { response?: { data?: { error?: unknown } } }) => {
-        const raw = err.response?.data?.error;
-        const msg = typeof raw === 'string' ? raw : (raw && typeof raw === 'object' && !Array.isArray(raw) && 'formErrors' in raw
-          ? ((raw as { formErrors?: string[] }).formErrors?.[0] ?? Object.values((raw as { fieldErrors?: Record<string, string[]> }).fieldErrors ?? {}).flat()[0])
-          : raw && typeof raw === 'object' && !Array.isArray(raw) ? (Object.values(raw as Record<string, unknown>).flat().flat().filter(Boolean)[0] as string) : null);
-        setSmtpError(msg || 'Failed to update');
+      onError: (err: unknown) => {
+        setSmtpError(apiErrorMessage(err, 'Failed to update SMTP server'));
       },
     }
   );
@@ -292,13 +284,8 @@ export default function SettingsPage() {
         queryClient.invalidateQueries(['dashboard-stats']);
         setDeliverySaveError(null);
       },
-      onError: (err: { response?: { data?: { error?: unknown } } }, variables) => {
-        const raw = err.response?.data?.error;
-        const msg =
-          typeof raw === 'string'
-            ? raw
-            : 'Failed to save delivery settings';
-        setDeliverySaveError({ id: variables.id, message: msg });
+      onError: (err: unknown, variables) => {
+        setDeliverySaveError({ id: variables.id, message: apiErrorMessage(err, 'Failed to save delivery settings') });
       },
     }
   );
@@ -311,8 +298,8 @@ export default function SettingsPage() {
         queryClient.invalidateQueries(['deliverability-summary']);
         setSmtpError('');
       },
-      onError: (err: { response?: { data?: { error?: string } } }) => {
-        setSmtpError(err.response?.data?.error ?? 'Failed to reactivate SMTP server');
+      onError: (err: unknown) => {
+        setSmtpError(apiErrorMessage(err, 'Failed to reactivate SMTP server'));
       },
     }
   );
@@ -321,6 +308,15 @@ export default function SettingsPage() {
     e.preventDefault();
     setSmtpError('');
     const port = parseInt(smtpForm.port, 10);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      setSmtpError('Port must be a whole number from 1 to 65535.');
+      return;
+    }
+    const fromEmail = smtpForm.fromEmail.trim();
+    if (!fromEmail.includes('@')) {
+      setSmtpError('From email must be a valid email address.');
+      return;
+    }
     if (editingSmtpId) {
       const payload: Record<string, unknown> = {
         name: smtpForm.name,
@@ -328,7 +324,7 @@ export default function SettingsPage() {
         port,
         secure: smtpForm.secure,
         username: smtpForm.username,
-        fromEmail: smtpForm.fromEmail,
+        fromEmail,
         fromName: smtpForm.fromName || undefined,
         weight: Math.min(1000, Math.max(1, parseInt(smtpForm.weight, 10) || 10)),
         sendDelayMs: Math.min(120_000, Math.max(0, parseInt(smtpForm.sendDelayMs, 10) || 0)),
@@ -344,7 +340,7 @@ export default function SettingsPage() {
         secure: smtpForm.secure,
         username: smtpForm.username,
         password: smtpForm.password,
-        fromEmail: smtpForm.fromEmail,
+        fromEmail,
         fromName: smtpForm.fromName || undefined,
         weight: Math.min(1000, Math.max(1, parseInt(smtpForm.weight, 10) || 10)),
         sendDelayMs: Math.min(120_000, Math.max(0, parseInt(smtpForm.sendDelayMs, 10) || 0)),
@@ -424,7 +420,7 @@ export default function SettingsPage() {
           </p>
           {smtpLoading && <p className="text-neutral-500 text-sm">Loading...</p>}
           {Boolean(smtpLoadError) && !smtpLoading && (
-            <p className="text-amber-400 text-sm mb-4">Unable to load SMTP servers. You may need to sign in again.</p>
+            <p className="text-amber-400 text-sm mb-4">{apiErrorMessage(smtpLoadError, 'Unable to load SMTP servers.')}</p>
           )}
           {!smtpLoading && !smtpLoadError && smtpServers.length > 0 && (
             <ScrollableListRegion ariaLabel="Configured SMTP servers" className="mb-6 pr-1 -mr-1">

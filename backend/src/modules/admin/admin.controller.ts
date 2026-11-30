@@ -9,6 +9,7 @@ import { licenseService } from '../../services/license.service';
 import { sendNewUserLicenseEmail, sendSystemEmail } from '../../services/notification.service';
 import { env } from '../../config';
 import type { AuthenticatedRequest } from '../../middleware/types';
+import { zodErrorMessage } from '../../utils/zod-error';
 
 const createLicenseSchema = z.object({
   expiresAt: z.string().transform((s) => new Date(s)),
@@ -131,7 +132,7 @@ export async function createUser(req: AuthenticatedRequest, res: Response) {
 export async function createLicense(req: AuthenticatedRequest, res: Response) {
   const parsed = createLicenseSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
     return;
   }
 

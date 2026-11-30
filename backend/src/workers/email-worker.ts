@@ -16,6 +16,7 @@ import {
 import { publishCampaignTouch } from '../realtime/publisher';
 import { classifySmtpFailure } from '../services/smtp-outcome';
 import { applyNativeTracking, buildTrackingLinks } from '../services/email-tracking-html';
+import { ensureSmtpSchema } from '../utils/ensure-smtp-schema';
 
 const connection = {
   host: new URL(env.REDIS_URL).hostname,
@@ -400,4 +401,7 @@ worker.on('error', (err) => {
 });
 
 startSmtpTransportIdleSweep();
+void ensureSmtpSchema().catch((err) => {
+  console.error('[schema] SMTP schema check failed', err);
+});
 console.log('[Worker] Email worker started');

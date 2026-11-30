@@ -7,6 +7,7 @@ import { licenseService } from '../../services/license.service';
 import { publishCampaignTouch } from '../../realtime/publisher';
 import { emptyCampaignProgress, progressFromStatusRows } from '../../services/campaign-progress';
 import type { AuthenticatedRequest } from '../../middleware/types';
+import { zodErrorMessage } from '../../utils/zod-error';
 
 const attachmentSchema = z.object({
   filename: z.string().min(1),
@@ -35,7 +36,7 @@ const updateSchema = z.object({
 export async function create(req: AuthenticatedRequest, res: Response) {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
     return;
   }
 
@@ -337,7 +338,7 @@ export async function updateCampaign(req: AuthenticatedRequest, res: Response) {
   const { id } = req.params;
   const parsed = updateSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
     return;
   }
 

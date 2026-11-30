@@ -9,7 +9,8 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
   JWT_ACCESS_EXPIRY: z.string().default('15m'),
   JWT_REFRESH_EXPIRY: z.string().default('7d'),
-  ENCRYPTION_KEY: z.string().length(64, 'ENCRYPTION_KEY must be 32 bytes hex'),
+  // 64 hex chars are used as the raw AES key. Any other 64-character secret is hashed to 32 bytes.
+  ENCRYPTION_KEY: z.string().length(64, 'ENCRYPTION_KEY must be 64 characters'),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   // When behind nginx/Cloudflare/etc., set to 1 (or number of proxy hops) so Express and express-rate-limit
   // honor X-Forwarded-For. Unset or "0" for local direct access without a reverse proxy.

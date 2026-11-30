@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../../utils/prisma';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import { sendTicketReplyToUser } from '../../services/notification.service';
+import { zodErrorMessage } from '../../utils/zod-error';
 
 const attachmentSchema = z.object({
   name: z.string().trim().min(1).max(180),
@@ -113,7 +114,7 @@ function ensureMessageContent(message?: string, attachments?: Array<z.infer<type
 export async function listSupportTickets(req: AuthenticatedRequest, res: Response) {
   const parsed = listSchema.safeParse(req.query);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
     return;
   }
 
@@ -197,7 +198,7 @@ export async function getSupportTicket(req: AuthenticatedRequest, res: Response)
 export async function replyToSupportTicket(req: AuthenticatedRequest, res: Response) {
   const parsed = replySchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
     return;
   }
   const content = ensureMessageContent(parsed.data.message, parsed.data.attachments);
@@ -263,7 +264,7 @@ export async function replyToSupportTicket(req: AuthenticatedRequest, res: Respo
 export async function updateSupportTicket(req: AuthenticatedRequest, res: Response) {
   const parsed = updateTicketSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.flatten() });
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
     return;
   }
 

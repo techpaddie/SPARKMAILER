@@ -79,3 +79,40 @@ api.interceptors.response.use(
     return Promise.reject(err);
   }
 );
+
+function messageFromErrorBody(raw: unknown): string | null {
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const record = raw as { formErrors?: unknown; fieldErrors?: unknown };
+  if (Array.isArray(record.formErrors)) {
+    const first = record.formErrors.find((item) => typeof item === 'string' && item.trim());
+    if (typeof first === 'string') return first;
+  }
+  if (record.fieldErrors && typeof record.fieldErrors === 'object') {
+    for (const [field, value] of Object.entries(record.fieldErrors as Record<string, unknown>)) {
+      const list = Array.isArray(value) ? value : [value];
+      const text = list.find((item) => typeof item === 'string' && item.trim());
+      if (typeof text === 'string') return `${field}: ${text}`;
+    }
+  }
+  return null;
+}
+
+/** Always a string. Network failures and HTML error pages used to fall through to a generic label. */
+export function apiErrorMessage(err: unknown, fallback: string): string {
+  const response = (err as { response?: { status?: number; data?: unknown } } | null)?.response;
+  if (!response) {
+    return 'Could not reach the server. Check your connection and try again.';
+  }
+  const data = response.data;
+  if (data && typeof data === 'object' && !Array.isArray(data) && 'error' in data) {
+    const text = messageFromErrorBody((data as { error: unknown }).error);
+    if (text) return text;
+  }
+  if (typeof data === 'string') {
+    const trimmed = data.trim();
+    if (trimmed && !trimmed.startsWith('<')) return trimmed.slice(0, 300);
+  }
+  if (response.status) return `${fallback} (HTTP ${response.status})`;
+  return fallback;
+}
