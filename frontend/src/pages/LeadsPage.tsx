@@ -102,7 +102,7 @@ export default function LeadsPage() {
   const [deleteListConfirm, setDeleteListConfirm] = useState<List | null>(null);
   const [deleteListError, setDeleteListError] = useState('');
   const [listNotice, setListNotice] = useState('');
-  const [deleteContactConfirm, setDeleteContactConfirm] = useState<{ listId: string; contact: Contact } | null>(null);
+  const [deleteContactConfirm, setDeleteContactConfirm] = useState<{ listId: string; contact: Contact; recycle?: boolean } | null>(null);
 
   const { data: lists = [], isLoading: listsLoading, error: listsError } = useQuery(
     ['lists'],
@@ -407,7 +407,7 @@ export default function LeadsPage() {
                   <div className="bg-surface-800/50 border border-amber-500/20 rounded-xl p-6">
                     <h2 className="text-lg font-semibold text-neutral-200 mb-2">Recycle List</h2>
                     <p className="text-neutral-400 text-sm">
-                      Addresses move here after they are sent or permanently fail. They are no longer on the active mailing list, so a later campaign will not send to them again.
+                      Addresses move here after they are sent or permanently fail. Remove an address to take it off this list and allow it to be mailed again.
                     </p>
                   </div>
                 ) : (
@@ -489,16 +489,14 @@ export default function LeadsPage() {
                             className="px-6 py-2 border-b border-white/[0.06] flex items-center justify-between gap-2 group text-neutral-300 text-sm"
                           >
                             <span>{c.email}</span>
-                            {!selectedList?.isRecycle && (
                             <button
                               type="button"
-                              onClick={() => setDeleteContactConfirm({ listId: selectedListId!, contact: c })}
+                              onClick={() => setDeleteContactConfirm({ listId: selectedListId!, contact: c, recycle: Boolean(selectedList?.isRecycle) })}
                               className="p-1.5 text-neutral-500 hover:text-red-400 rounded opacity-0 group-hover:opacity-100"
-                              title="Remove contact"
+                              title={selectedList?.isRecycle ? 'Remove from Recycle List' : 'Remove contact'}
                             >
                               <Icon name="delete" size={16} />
                             </button>
-                            )}
                           </li>
                         ))}
                         {filteredContacts.length > 100 && (
@@ -594,8 +592,13 @@ export default function LeadsPage() {
       {deleteContactConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => { setDeleteContactConfirm(null); setImportError(''); }}>
           <div className="tactical-card rounded-lg w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-heading text-lg font-semibold text-neutral-100 mb-2 tracking-tight">Remove contact?</h3>
-            <p className="text-neutral-400 text-sm mb-4 font-sans break-all">{deleteContactConfirm.contact.email}</p>
+            <h3 className="font-heading text-lg font-semibold text-neutral-100 mb-2 tracking-tight">
+              {deleteContactConfirm.recycle ? 'Remove from Recycle List?' : 'Remove contact?'}
+            </h3>
+            <p className={`text-neutral-400 text-sm font-sans break-all ${deleteContactConfirm.recycle ? 'mb-2' : 'mb-4'}`}>{deleteContactConfirm.contact.email}</p>
+            {deleteContactConfirm.recycle && (
+              <p className="text-neutral-500 text-sm mb-4">This address will no longer be listed here, and it can be added to a mailing list and sent again.</p>
+            )}
             {importError && <p className="text-red-400 text-sm mb-2 font-medium">{importError}</p>}
             <div className="flex gap-2">
               <button type="button" onClick={() => setDeleteContactConfirm(null)} className="tactical-btn-ghost rounded text-sm">

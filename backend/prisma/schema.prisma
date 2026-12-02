@@ -302,6 +302,7 @@ model Contact {
   lastName    String?
   metadata    Json?     // Custom fields
   tags        String[]
+  releasedAt  DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 

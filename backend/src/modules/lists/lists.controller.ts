@@ -5,7 +5,7 @@ import { prisma } from '../../utils/prisma';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import { parseImportEmailCandidates } from '../../utils/email-import-validation';
 import { zodErrorMessage } from '../../utils/zod-error';
-import { partitionMailingEmails } from '../../services/recycle-list';
+import { partitionMailingEmails, releaseRecycleContact } from '../../services/recycle-list';
 
 const createListSchema = z.object({
   name: z.string().min(1),
@@ -28,7 +28,7 @@ export async function getOne(req: AuthenticatedRequest, res: Response) {
   const { id } = req.params;
   const list = await prisma.list.findFirst({
     where: { id, userId: req.user!.id },
-    include: { contacts: true },
+    include: { contacts: { where: { releasedAt: null }, orderBy: { email: 'asc' } } },
   });
   if (!list) {
     res.status(404).json({ error: 'List not found' });
@@ -134,7 +134,7 @@ export async function importEmails(req: AuthenticatedRequest, res: Response) {
     });
     added = result.count;
   }
-  const count = await prisma.contact.count({ where: { listId: id } });
+  const count = await prisma.contact.count({ where: { listId: id, releasedAt: null } });
   await prisma.list.update({
     where: { id },
     data: { contactCount: count },
@@ -194,7 +194,7 @@ export async function importFromFile(req: AuthenticatedRequest, res: Response) {
     });
     added = result.count;
   }
-  const count = await prisma.contact.count({ where: { listId: id } });
+  const count = await prisma.contact.count({ where: { listId: id, releasedAt: null } });
   await prisma.list.update({
     where: { id },
     data: { contactCount: count },
@@ -217,6 +217,16 @@ export async function removeContact(req: AuthenticatedRequest, res: Response) {
     res.status(404).json({ error: 'List not found' });
     return;
   }
+  if (listRecord.isRecycle) {
+    const released = await releaseRecycleContact(req.user!.id, listId, contactId);
+    if (!released) {
+      res.status(404).json({ error: 'Contact not found' });
+      return;
+    }
+    const count = await prisma.contact.count({ where: { listId, releasedAt: null } });
+    res.json({ success: true, total: count });
+    return;
+  }
   const contact = await prisma.contact.findFirst({
     where: { id: contactId, listId },
   });
@@ -225,7 +235,7 @@ export async function removeContact(req: AuthenticatedRequest, res: Response) {
     return;
   }
   await prisma.contact.delete({ where: { id: contactId } });
-  const count = await prisma.contact.count({ where: { listId } });
+  const count = await prisma.contact.count({ where: { listId, releasedAt: null } });
   await prisma.list.update({
     where: { id: listId },
     data: { contactCount: count },

@@ -19,6 +19,14 @@ export async function findProcessedEmails(userId: string, emails: string[]): Pro
       WHERE camp."userId" = ${userId}
         AND r.status::text IN (${Prisma.join(PROCESSED_STATUSES)})
         AND lower(c.email) IN (${Prisma.join(chunk)})
+        AND NOT EXISTS (
+          SELECT 1
+          FROM "Contact" released
+          INNER JOIN "List" released_list ON released_list.id = released."listId"
+          WHERE released_list."userId" = ${userId}
+            AND released."releasedAt" IS NOT NULL
+            AND lower(released.email) = lower(c.email)
+        )
     `);
     rows.forEach((row) => found.add(row.email));
   }

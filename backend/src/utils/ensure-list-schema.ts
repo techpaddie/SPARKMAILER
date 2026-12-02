@@ -11,4 +11,7 @@ export async function ensureListSchema(): Promise<void> {
   await prisma.$executeRawUnsafe(
     'CREATE UNIQUE INDEX IF NOT EXISTS "List_one_recycle_per_user" ON "List"("userId") WHERE "isRecycle" = true'
   );
+  await prisma.$executeRawUnsafe(
+    'ALTER TABLE "Contact" ADD COLUMN IF NOT EXISTS "releasedAt" TIMESTAMP(3)'
+  );
 }

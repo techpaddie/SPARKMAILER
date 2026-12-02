@@ -7,7 +7,7 @@ const RECYCLE_DESCRIPTION =
   'Addresses that were sent or permanently failed. Active mailing lists no longer include them.';
 
 async function refreshContactCount(listId: string) {
-  const contactCount = await prisma.contact.count({ where: { listId } });
+  const contactCount = await prisma.contact.count({ where: { listId, releasedAt: null } });
   await prisma.list.update({ where: { id: listId }, data: { contactCount } });
 }
 
@@ -86,12 +86,16 @@ export async function recycleContact(userId: string, contactId: string): Promise
         }
       }
       await tx.contact.delete({ where: { id: contact.id } });
+      await tx.contact.update({
+        where: { id: existingId },
+        data: { releasedAt: null },
+      });
       return;
     }
 
     await tx.contact.update({
       where: { id: contact.id },
-      data: { listId: recycle.id },
+      data: { listId: recycle.id, releasedAt: null },
     });
   });
 
@@ -145,6 +149,7 @@ export async function partitionMailingEmails(userId: string, emails: string[]): 
         SELECT lower(email) AS email
         FROM "Contact"
         WHERE "listId" = ${recycle.id}
+          AND "releasedAt" IS NULL
           AND lower(email) IN (${Prisma.join(chunk)})
       `;
       rows.forEach((row) => heldOnRecycle.add(row.email));
@@ -162,4 +167,18 @@ export async function partitionMailingEmails(userId: string, emails: string[]): 
     else allowed.push(email.trim());
   }
   return { allowed, held };
+}
+
+/** Take one address off the Recycle List so it can be mailed again. History is kept. */
+export async function releaseRecycleContact(userId: string, listId: string, contactId: string): Promise<boolean> {
+  const contact = await prisma.contact.findFirst({
+    where: { id: contactId, listId, list: { userId, isRecycle: true } },
+  });
+  if (!contact) return false;
+  await prisma.contact.update({
+    where: { id: contact.id },
+    data: { releasedAt: new Date() },
+  });
+  await refreshContactCount(listId);
+  return true;
 }
