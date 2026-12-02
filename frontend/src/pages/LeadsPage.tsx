@@ -5,7 +5,7 @@ import { api } from '../services/api';
 import Icon from '../components/Icon';
 import { ScrollableListRegion } from '../components/ScrollableListRegion';
 
-type List = { id: string; name: string; contactCount: number };
+type List = { id: string; name: string; contactCount: number; isRecycle?: boolean };
 type Contact = { id: string; email: string; firstName?: string | null; lastName?: string | null };
 type SelectedList = List & { contacts: Contact[] };
 type ImportSource = 'paste' | 'file';
@@ -18,6 +18,7 @@ type ImportApiResponse = {
   added: number;
   total: number;
   skippedInvalid?: number;
+  skippedRecycled?: number;
   invalidSamples?: string[];
 };
 
@@ -58,6 +59,9 @@ function buildImportNotice(d: ImportApiResponse): string {
   }
   if ((d.skippedInvalid ?? 0) > 0) {
     parts.push(`skipped ${pluralize(d.skippedInvalid ?? 0, 'invalid address')}`);
+  }
+  if ((d.skippedRecycled ?? 0) > 0) {
+    parts.push(`left out ${pluralize(d.skippedRecycled ?? 0, 'address')} already sent or failed`);
   }
   parts.push(`list now has ${d.total.toLocaleString()} contacts`);
   let s = `${parts.slice(0, -1).join(', ')} — ${parts[parts.length - 1]}.`;
@@ -314,7 +318,7 @@ export default function LeadsPage() {
               {!listsLoading && lists.length > 0 && (
                 <ScrollableListRegion ariaLabel="Your email lists" maxHeightClass="max-h-[min(55vh,420px)]" className="mb-4 pr-1 -mr-1">
                   <ul className="space-y-2">
-                    {(lists as List[]).map((l) => (
+                    {([...(lists as List[])].filter((l) => !l.isRecycle)).map((l) => (
                       <li key={l.id} className="flex items-center gap-1 group">
                         <button
                           type="button"
@@ -351,6 +355,26 @@ export default function LeadsPage() {
                   </ul>
                 </ScrollableListRegion>
               )}
+              {(lists as List[]).some((l) => l.isRecycle) && (
+                <div className="mb-4">
+                  <p className="text-xs uppercase tracking-wider text-neutral-500 mb-2">Recycle List</p>
+                  <ul className="space-y-2">
+                    {(lists as List[]).filter((l) => l.isRecycle).map((l) => (
+                      <li key={l.id}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedListId(l.id)}
+                          className={`w-full text-left px-4 py-2 rounded-lg text-sm transition-colors ${
+                            selectedListId === l.id ? 'bg-amber-500/15 text-amber-200' : 'text-neutral-300 hover:bg-surface-800/50'
+                          }`}
+                        >
+                          {l.name} <span className="text-neutral-500">({l.contactCount})</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div className="flex gap-2 items-end">
                 <div className="flex-1 space-y-1.5">
                   <label className="tactical-label normal-case text-neutral-400 sr-only">New list name</label>
@@ -379,6 +403,15 @@ export default function LeadsPage() {
           <div className="lg:col-span-2 space-y-6">
             {selectedListId ? (
               <>
+                {selectedList?.isRecycle ? (
+                  <div className="bg-surface-800/50 border border-amber-500/20 rounded-xl p-6">
+                    <h2 className="text-lg font-semibold text-neutral-200 mb-2">Recycle List</h2>
+                    <p className="text-neutral-400 text-sm">
+                      Addresses move here after they are sent or permanently fail. They are no longer on the active mailing list, so a later campaign will not send to them again.
+                    </p>
+                  </div>
+                ) : (
+                <>
                 <div className="bg-surface-800/50 border border-white/[0.08] rounded-xl p-6">
                   <h2 className="text-lg font-semibold text-neutral-200 mb-4 flex items-center gap-2">
                     <Icon name="mail" size={22} /> Paste email addresses
@@ -420,6 +453,8 @@ export default function LeadsPage() {
                   {importFileError && <p className="text-red-400 text-sm mt-2">{importFileError}</p>}
                   {importFileNotice && <p className="text-primary-400 text-sm mt-2 font-medium">{importFileNotice}</p>}
                 </div>
+                </>
+                )}
                 <div className="bg-surface-800/50 border border-white/[0.08] rounded-xl overflow-hidden">
                   <div className="p-4 border-b border-white/[0.08] flex flex-wrap items-center gap-3">
                     <h2 className="font-heading text-lg font-semibold text-neutral-100 tracking-tight">Contacts ({totalContacts})</h2>
@@ -438,7 +473,9 @@ export default function LeadsPage() {
                   </div>
                   {listLoading && <div className="p-8 text-center text-neutral-500">Loading...</div>}
                   {!listLoading && totalContacts === 0 && (
-                    <div className="p-8 text-center text-neutral-500">No contacts yet. Paste or upload emails above.</div>
+                    <div className="p-8 text-center text-neutral-500">
+                      {selectedList?.isRecycle ? 'No sent or failed addresses yet.' : 'No contacts yet. Paste or upload emails above.'}
+                    </div>
                   )}
                   {!listLoading && totalContacts > 0 && filteredContacts.length === 0 && (
                     <div className="p-8 text-center text-neutral-500">No contacts match your search.</div>
@@ -452,6 +489,7 @@ export default function LeadsPage() {
                             className="px-6 py-2 border-b border-white/[0.06] flex items-center justify-between gap-2 group text-neutral-300 text-sm"
                           >
                             <span>{c.email}</span>
+                            {!selectedList?.isRecycle && (
                             <button
                               type="button"
                               onClick={() => setDeleteContactConfirm({ listId: selectedListId!, contact: c })}
@@ -460,6 +498,7 @@ export default function LeadsPage() {
                             >
                               <Icon name="delete" size={16} />
                             </button>
+                            )}
                           </li>
                         ))}
                         {filteredContacts.length > 100 && (

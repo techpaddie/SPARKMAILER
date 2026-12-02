@@ -270,12 +270,15 @@ model List {
   name        String
   description String?
   contactCount Int      @default(0)
+  isRecycle   Boolean   @default(false)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   campaigns   Campaign[]
   contacts    Contact[]
   listTags    ListTag[]
+
+  @@index([userId, isRecycle])
 }
 
 model ListTag {

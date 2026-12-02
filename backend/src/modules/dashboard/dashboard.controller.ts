@@ -16,7 +16,7 @@ export async function getStats(req: AuthenticatedRequest, res: Response) {
     }),
     prisma.campaign.findMany({
       where: { userId },
-      select: { status: true },
+      select: { status: true, scheduledAt: true },
     }),
     emailQueue.getJobCounts().catch(() => ({ waiting: 0, active: 0, completed: 0, failed: 0 })),
     eventTotalsForUser(userId),
@@ -36,8 +36,12 @@ export async function getStats(req: AuthenticatedRequest, res: Response) {
   const deliveryRate = attempted > 0 ? Math.round((sent / attempted) * 100) : null;
 
   const statusCounts = { ACTIVE: 0, SCHEDULED: 0, COMPLETED: 0, DRAFT: 0, PAUSED: 0, QUEUED: 0, SENDING: 0, FAILED: 0, CANCELLED: 0 };
+  const now = Date.now();
   campaigns.forEach((c) => {
-    statusCounts[c.status as keyof typeof statusCounts] = (statusCounts[c.status as keyof typeof statusCounts] ?? 0) + 1;
+    const scheduled =
+      c.status === 'DRAFT' && c.scheduledAt != null && new Date(c.scheduledAt).getTime() > now;
+    const key = scheduled ? 'SCHEDULED' : c.status;
+    statusCounts[key as keyof typeof statusCounts] = (statusCounts[key as keyof typeof statusCounts] ?? 0) + 1;
   });
   const active = (statusCounts.QUEUED ?? 0) + (statusCounts.SENDING ?? 0);
 

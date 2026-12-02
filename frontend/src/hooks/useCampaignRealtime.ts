@@ -73,6 +73,7 @@ export function useCampaignRealtime(enabled: boolean) {
             void queryClient.invalidateQueries({ queryKey: ['campaign', data.campaignId] });
             void queryClient.invalidateQueries(['dashboard-stats']);
             void queryClient.invalidateQueries(['dashboard-tracking']);
+            void queryClient.invalidateQueries(['lists']);
           } catch {
             /* ignore */
           }

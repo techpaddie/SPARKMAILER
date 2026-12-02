@@ -1,15 +1,14 @@
 import { Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../utils/prisma';
-import { addEmailJob } from '../../queue/email.queue';
-import { smtpRotationService } from '../../services/smtp-rotation.service';
-import { licenseService } from '../../services/license.service';
 import { publishCampaignTouch } from '../../realtime/publisher';
 import { emptyCampaignProgress, progressFromStatusRows } from '../../services/campaign-progress';
 import { emptyEngagement, engagementForCampaigns } from '../../services/email-activity';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import { zodErrorMessage } from '../../utils/zod-error';
-import { resolveCampaignMessage, type BodyFormat } from '../../services/email-body';
+import { type BodyFormat } from '../../services/email-body';
+import { findProcessedEmails } from '../../services/campaign-recipients';
+import { CampaignSendError, dispatchCampaignSend } from '../../services/campaign-send';
 
 const attachmentSchema = z.object({
   filename: z.string().min(1),
@@ -52,10 +51,35 @@ export async function create(req: AuthenticatedRequest, res: Response) {
     res.status(404).json({ error: 'List not found' });
     return;
   }
+  if (list.isRecycle) {
+    res.status(400).json({
+      error: 'The Recycle List keeps addresses that were already sent or permanently failed. Choose an active mailing list.',
+    });
+    return;
+  }
 
   const contacts = await prisma.contact.findMany({
     where: { listId },
   });
+  const processedEmails = await findProcessedEmails(
+    userId,
+    contacts.map((contact) => contact.email)
+  );
+  const eligible = contacts.filter((contact) => !processedEmails.has(contact.email.trim().toLowerCase()));
+  if (contacts.length > 0 && eligible.length === 0) {
+    res.status(400).json({
+      error: 'Every address on this list was already sent or failed, so there is nobody left to mail.',
+    });
+    return;
+  }
+
+  if (scheduledAt) {
+    const when = new Date(scheduledAt);
+    if (when.getTime() <= Date.now()) {
+      res.status(400).json({ error: 'Choose a future date and time for the schedule.' });
+      return;
+    }
+  }
 
   const typedBody = customHtml?.trim() ?? '';
   let htmlContent = '';
@@ -95,19 +119,19 @@ export async function create(req: AuthenticatedRequest, res: Response) {
       templateId,
       status: 'DRAFT',
       scheduledAt: scheduledAt ? new Date(scheduledAt) : null,
-      totalRecipients: contacts.length,
+      totalRecipients: eligible.length,
       metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
     },
   });
 
   await prisma.campaignRecipient.createMany({
-    data: contacts.map((c) => ({
+    data: eligible.map((c) => ({
       campaignId: campaign.id,
       contactId: c.id,
     })),
   });
 
-  res.status(201).json(campaign);
+  res.status(201).json({ ...campaign, excludedCount: contacts.length - eligible.length });
 }
 
 export async function list(req: AuthenticatedRequest, res: Response) {
@@ -178,92 +202,34 @@ export async function getOne(req: AuthenticatedRequest, res: Response) {
 
 export async function startCampaign(req: AuthenticatedRequest, res: Response) {
   const { id } = req.params;
-  const campaign = await prisma.campaign.findFirst({
+  const existing = await prisma.campaign.findFirst({
     where: { id, userId: req.user!.id },
-    include: { list: true, template: true },
+    select: { status: true },
   });
-
-  if (!campaign) {
+  if (!existing) {
     res.status(404).json({ error: 'Campaign not found' });
     return;
   }
-
-  const countAsNewRun = campaign.status === 'DRAFT';
-
-  if (campaign.status !== 'DRAFT' && campaign.status !== 'QUEUED') {
+  if (existing.status !== 'DRAFT' && existing.status !== 'QUEUED') {
     res.status(400).json({ error: 'Campaign cannot be started' });
     return;
   }
 
-  const pool = await smtpRotationService.getBulkRotationPool(req.user!.id);
-  if (pool.length === 0) {
-    res.status(400).json({
-      error:
-        'No SMTP servers are available for campaign sending. Enable “Use in campaigns” on at least one server, ensure it is active, and health is above the threshold.',
-    });
-    return;
-  }
-  const primary = smtpRotationService.selectSmtp(pool);
-  if (!primary) {
-    res.status(400).json({ error: 'Could not select an SMTP server for this campaign.' });
-    return;
-  }
-  const peers = pool.filter((s) => s.fromEmail.toLowerCase() === primary.fromEmail.toLowerCase());
-  const useDistributedRotation = peers.length > 1;
-
-  await prisma.campaign.update({
-    where: { id },
-    data: { status: 'QUEUED', smtpServerId: primary.id },
-  });
-
-  const recipients = await prisma.campaignRecipient.findMany({
-    where: { campaignId: id, status: 'PENDING' },
-    include: { contact: true },
-  });
-
-  const metadata = campaign.metadata as {
-    htmlContent?: string;
-    bodyFormat?: BodyFormat;
-    replyTo?: string;
-    attachments?: { filename: string; contentType: string; content: string }[];
-  } | null;
-  const message = resolveCampaignMessage({
-    customBody: metadata?.htmlContent,
-    bodyFormat: metadata?.bodyFormat,
-    templateHtml: campaign.template?.htmlContent,
-  });
-  const replyTo = metadata?.replyTo?.trim() || primary.fromEmail;
-  const attachments = metadata?.attachments?.length ? metadata.attachments : undefined;
-
-  for (const r of recipients) {
-    await addEmailJob({
-      campaignId: campaign.id,
-      recipientId: r.id,
-      contactId: r.contactId,
-      email: r.contact.email,
-      subject: campaign.subject,
-      html: message.html,
-      text: message.text,
-      fromEmail: primary.fromEmail,
-      fromName: primary.fromName ?? undefined,
-      replyTo,
+  try {
+    const result = await dispatchCampaignSend({
+      campaignId: id,
       userId: req.user!.id,
-      smtpServerId: useDistributedRotation ? undefined : primary.id,
-      attachments,
+      allowedStatuses: ['DRAFT', 'QUEUED'],
+      countUsage: existing.status === 'DRAFT',
     });
+    res.json({ success: true, queued: result.queued, skipped: result.skipped });
+  } catch (err) {
+    if (err instanceof CampaignSendError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    throw err;
   }
-
-  await prisma.campaign.update({
-    where: { id },
-    data: { status: 'SENDING', startedAt: new Date() },
-  });
-
-  if (countAsNewRun && req.user!.licenseId) {
-    await licenseService.incrementCampaignUsage(req.user!.id, req.user!.licenseId);
-  }
-
-  publishCampaignTouch(req.user!.id, id);
-  res.json({ success: true, queued: recipients.length });
 }
 
 export async function pauseCampaign(req: AuthenticatedRequest, res: Response) {
@@ -282,9 +248,17 @@ export async function pauseCampaign(req: AuthenticatedRequest, res: Response) {
     return;
   }
 
+  const metadata = (campaign.metadata && typeof campaign.metadata === 'object' && !Array.isArray(campaign.metadata)
+    ? { ...(campaign.metadata as Record<string, unknown>) }
+    : {}) as Record<string, unknown>;
+  metadata.pauseReason = 'manual';
+  delete metadata.pauseDetail;
   await prisma.campaign.update({
     where: { id },
-    data: { status: 'PAUSED' },
+    data: {
+      status: 'PAUSED',
+      metadata: metadata as object,
+    },
   });
 
   publishCampaignTouch(req.user!.id, id);
@@ -293,81 +267,21 @@ export async function pauseCampaign(req: AuthenticatedRequest, res: Response) {
 
 export async function resumeCampaign(req: AuthenticatedRequest, res: Response) {
   const { id } = req.params;
-  const campaign = await prisma.campaign.findFirst({
-    where: { id, userId: req.user!.id },
-    include: { template: true },
-  });
-
-  if (!campaign) {
-    res.status(404).json({ error: 'Campaign not found' });
-    return;
-  }
-
-  if (campaign.status !== 'PAUSED') {
-    res.status(400).json({ error: 'Only paused campaigns can be resumed' });
-    return;
-  }
-
-  const pool = await smtpRotationService.getBulkRotationPool(req.user!.id);
-  if (pool.length === 0) {
-    res.status(400).json({
-      error:
-        'No SMTP servers are available for campaign sending. Enable “Use in campaigns” on at least one server, ensure it is active, and health is above the threshold.',
-    });
-    return;
-  }
-  const primary = smtpRotationService.selectSmtp(pool);
-  if (!primary) {
-    res.status(400).json({ error: 'Could not select an SMTP server for this campaign.' });
-    return;
-  }
-  const peers = pool.filter((s) => s.fromEmail.toLowerCase() === primary.fromEmail.toLowerCase());
-  const useDistributedRotation = peers.length > 1;
-
-  const recipients = await prisma.campaignRecipient.findMany({
-    where: { campaignId: id, status: 'PENDING' },
-    include: { contact: true },
-  });
-
-  const metadata = campaign.metadata as {
-    htmlContent?: string;
-    bodyFormat?: BodyFormat;
-    replyTo?: string;
-    attachments?: { filename: string; contentType: string; content: string }[];
-  } | null;
-  const message = resolveCampaignMessage({
-    customBody: metadata?.htmlContent,
-    bodyFormat: metadata?.bodyFormat,
-    templateHtml: campaign.template?.htmlContent,
-  });
-  const replyTo = metadata?.replyTo?.trim() || primary.fromEmail;
-  const attachments = metadata?.attachments?.length ? metadata.attachments : undefined;
-
-  for (const r of recipients) {
-    await addEmailJob({
-      campaignId: campaign.id,
-      recipientId: r.id,
-      contactId: r.contactId,
-      email: r.contact.email,
-      subject: campaign.subject,
-      html: message.html,
-      text: message.text,
-      fromEmail: primary.fromEmail,
-      fromName: primary.fromName ?? undefined,
-      replyTo,
+  try {
+    const result = await dispatchCampaignSend({
+      campaignId: id,
       userId: req.user!.id,
-      smtpServerId: useDistributedRotation ? undefined : primary.id,
-      attachments,
+      allowedStatuses: ['PAUSED'],
+      countUsage: false,
     });
+    res.json({ success: true, queued: result.queued, skipped: result.skipped });
+  } catch (err) {
+    if (err instanceof CampaignSendError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    throw err;
   }
-
-  await prisma.campaign.update({
-    where: { id },
-    data: { status: 'SENDING', smtpServerId: primary.id },
-  });
-
-  publishCampaignTouch(req.user!.id, id);
-  res.json({ success: true, queued: recipients.length });
 }
 
 export async function updateCampaign(req: AuthenticatedRequest, res: Response) {

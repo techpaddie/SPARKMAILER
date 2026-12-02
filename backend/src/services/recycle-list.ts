@@ -1,0 +1,165 @@
+import { Prisma } from '@prisma/client';
+import { prisma } from '../utils/prisma';
+import { findProcessedEmails } from './campaign-recipients';
+
+const RECYCLE_NAME = 'Recycle List';
+const RECYCLE_DESCRIPTION =
+  'Addresses that were sent or permanently failed. Active mailing lists no longer include them.';
+
+async function refreshContactCount(listId: string) {
+  const contactCount = await prisma.contact.count({ where: { listId } });
+  await prisma.list.update({ where: { id: listId }, data: { contactCount } });
+}
+
+export async function getOrCreateRecycleList(userId: string) {
+  const existing = await prisma.list.findFirst({
+    where: { userId, isRecycle: true },
+    orderBy: { createdAt: 'asc' },
+  });
+  if (existing) return existing;
+
+  try {
+    return await prisma.list.create({
+      data: {
+        userId,
+        name: RECYCLE_NAME,
+        description: RECYCLE_DESCRIPTION,
+        isRecycle: true,
+      },
+    });
+  } catch (err) {
+    const again = await prisma.list.findFirst({
+      where: { userId, isRecycle: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (again) return again;
+    throw err;
+  }
+}
+
+/**
+ * Move one contact off its active list and onto the user's Recycle List.
+ * Campaign history stays attached to the address.
+ */
+export async function recycleContact(userId: string, contactId: string): Promise<boolean> {
+  const contact = await prisma.contact.findUnique({
+    where: { id: contactId },
+    include: { list: { select: { id: true, userId: true, isRecycle: true } } },
+  });
+  if (!contact || contact.list.userId !== userId || contact.list.isRecycle) return false;
+
+  const recycle = await getOrCreateRecycleList(userId);
+  const sourceListId = contact.list.id;
+  const emailKey = contact.email.trim().toLowerCase();
+
+  const alreadyThere = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "Contact"
+    WHERE "listId" = ${recycle.id}
+      AND lower(email) = ${emailKey}
+      AND id <> ${contact.id}
+    LIMIT 1
+  `;
+  const existingId = alreadyThere[0]?.id;
+
+  await prisma.$transaction(async (tx) => {
+    if (existingId) {
+      const recipients = await tx.campaignRecipient.findMany({
+        where: { contactId: contact.id },
+        select: { id: true, campaignId: true },
+      });
+      for (const recipient of recipients) {
+        const clash = await tx.campaignRecipient.findFirst({
+          where: { campaignId: recipient.campaignId, contactId: existingId },
+          select: { id: true },
+        });
+        if (clash) {
+          await tx.emailEvent.updateMany({
+            where: { recipientId: recipient.id },
+            data: { recipientId: clash.id },
+          });
+          await tx.campaignRecipient.delete({ where: { id: recipient.id } });
+        } else {
+          await tx.campaignRecipient.update({
+            where: { id: recipient.id },
+            data: { contactId: existingId },
+          });
+        }
+      }
+      await tx.contact.delete({ where: { id: contact.id } });
+      return;
+    }
+
+    await tx.contact.update({
+      where: { id: contact.id },
+      data: { listId: recycle.id },
+    });
+  });
+
+  await refreshContactCount(sourceListId);
+  await refreshContactCount(recycle.id);
+  return true;
+}
+
+/** Catch up addresses that were sent or failed before the Recycle List existed. */
+export async function recycleProcessedContacts(): Promise<number> {
+  let moved = 0;
+  for (let pass = 0; pass < 50; pass += 1) {
+    const rows = await prisma.$queryRaw<{ contactId: string; userId: string }[]>`
+      SELECT DISTINCT r."contactId" AS "contactId", camp."userId" AS "userId"
+      FROM "CampaignRecipient" r
+      INNER JOIN "Campaign" camp ON camp.id = r."campaignId"
+      INNER JOIN "Contact" c ON c.id = r."contactId"
+      INNER JOIN "List" l ON l.id = c."listId"
+      WHERE r.status IN ('SENT', 'FAILED', 'BOUNCED')
+        AND l."isRecycle" = false
+      LIMIT 200
+    `;
+    if (rows.length === 0) break;
+    let passMoved = 0;
+    for (const row of rows) {
+      try {
+        if (await recycleContact(row.userId, row.contactId)) passMoved += 1;
+      } catch (err) {
+        console.warn('[Recycle] Could not move contact', row.contactId, err);
+      }
+    }
+    moved += passMoved;
+    if (passMoved === 0) break;
+  }
+  if (moved > 0) console.log(`[Recycle] Moved ${moved} sent or failed address(es) to Recycle List`);
+  return moved;
+}
+
+/** Drop addresses that were already sent, failed, or parked on the Recycle List. */
+export async function partitionMailingEmails(userId: string, emails: string[]): Promise<{ allowed: string[]; held: number }> {
+  const processed = await findProcessedEmails(userId, emails);
+  const heldOnRecycle = new Set<string>();
+  const recycle = await prisma.list.findFirst({ where: { userId, isRecycle: true }, select: { id: true } });
+  const normalized = [...new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean))];
+
+  if (recycle && normalized.length > 0) {
+    const chunkSize = 1000;
+    for (let index = 0; index < normalized.length; index += chunkSize) {
+      const chunk = normalized.slice(index, index + chunkSize);
+      const rows = await prisma.$queryRaw<{ email: string }[]>`
+        SELECT lower(email) AS email
+        FROM "Contact"
+        WHERE "listId" = ${recycle.id}
+          AND lower(email) IN (${Prisma.join(chunk)})
+      `;
+      rows.forEach((row) => heldOnRecycle.add(row.email));
+    }
+  }
+
+  const allowed: string[] = [];
+  const seen = new Set<string>();
+  let held = 0;
+  for (const email of emails) {
+    const key = email.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    if (processed.has(key) || heldOnRecycle.has(key)) held += 1;
+    else allowed.push(email.trim());
+  }
+  return { allowed, held };
+}

@@ -25,6 +25,7 @@ import { startRealtimeRedisSubscriber } from './realtime/redis-subscriber';
 import { assertEncryptionRoundTrip } from './utils/crypto';
 import { mapClientError } from './utils/client-error';
 import { ensureSmtpSchema } from './utils/ensure-smtp-schema';
+import { ensureListSchema } from './utils/ensure-list-schema';
 
 const app = express();
 
@@ -109,6 +110,7 @@ async function start() {
   }
   try {
     await ensureSmtpSchema();
+    await ensureListSchema();
   } catch (err) {
     console.error('[schema] SMTP schema check failed', err);
   }

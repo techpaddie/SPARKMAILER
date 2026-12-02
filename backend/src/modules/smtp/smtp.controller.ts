@@ -9,6 +9,7 @@ import nodemailer from 'nodemailer';
 import { resolveTxt } from 'dns/promises';
 import { buildProtectiveHeaders } from '../../services/email-headers.service';
 import { smtpRotationService } from '../../services/smtp-rotation.service';
+import { resumeSmtpPausedCampaigns } from '../../services/campaign-send';
 import { extractNodemailerSmtpMeta } from '../../utils/nodemailer-error-meta';
 
 const createSchema = z.object({
@@ -189,6 +190,11 @@ export async function update(req: AuthenticatedRequest, res: Response) {
       },
     });
     res.json(toPublic(server));
+    if (server.isActive && server.bulkSendEnabled) {
+      void resumeSmtpPausedCampaigns(req.user!.id).catch((err) => {
+        console.warn('[SMTP] Could not resume paused campaigns', err);
+      });
+    }
   } catch (err) {
     fail(res, err);
   }
@@ -231,6 +237,11 @@ export async function reactivate(req: AuthenticatedRequest, res: Response) {
   });
 
   res.json(toPublic(server));
+  if (server.bulkSendEnabled) {
+    void resumeSmtpPausedCampaigns(req.user!.id).catch((err) => {
+      console.warn('[SMTP] Could not resume paused campaigns', err);
+    });
+  }
 }
 
 const testStreamSchema = z.object({

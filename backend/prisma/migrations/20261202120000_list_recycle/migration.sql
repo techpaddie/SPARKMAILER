@@ -1,0 +1,5 @@
+ALTER TABLE "List" ADD COLUMN IF NOT EXISTS "isRecycle" BOOLEAN NOT NULL DEFAULT false;
+
+CREATE INDEX IF NOT EXISTS "List_userId_isRecycle_idx" ON "List"("userId", "isRecycle");
+
+CREATE UNIQUE INDEX IF NOT EXISTS "List_one_recycle_per_user" ON "List"("userId") WHERE "isRecycle" = true;

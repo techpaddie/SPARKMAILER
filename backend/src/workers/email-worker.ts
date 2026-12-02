@@ -19,6 +19,9 @@ import { applyNativeTracking, buildTrackingLinks } from '../services/email-track
 import { htmlToPlainText, looksLikeHtml, plainTextToEmailHtml } from '../services/email-body';
 import { buildTrackingBaseUrl } from '../services/email-headers.service';
 import { ensureSmtpSchema } from '../utils/ensure-smtp-schema';
+import { ensureListSchema } from '../utils/ensure-list-schema';
+import { pauseCampaignForSmtpOutage, startDueCampaigns } from '../services/campaign-send';
+import { recycleContact, recycleProcessedContacts } from '../services/recycle-list';
 
 const connection = {
   host: new URL(env.REDIS_URL).hostname,
@@ -273,6 +276,9 @@ async function processEmailJob(job: Job<EmailJobData>) {
 
       await maybeCompleteCampaign(campaignId);
       publishCampaignTouch(userId, campaignId);
+      await recycleContact(userId, job.data.contactId).catch((err) => {
+        console.warn('[Recycle] Could not move sent address', job.data.contactId, err);
+      });
 
       await smtpRotationService.recordSuccess(smtp.id, Date.now() - startTime);
       const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -299,6 +305,12 @@ async function processEmailJob(job: Job<EmailJobData>) {
   const maxAttempts = Math.max(1, Number(job.opts.attempts ?? 1));
   const bullAttempt = job.attemptsMade ?? 1;
   const giveUp = !outcome.retry || bullAttempt >= maxAttempts;
+
+  if (giveUp && outcome.kind === 'failure') {
+    if (smtpForFailure) await smtpRotationService.recordFailure(smtpForFailure.id);
+    await pauseCampaignForSmtpOutage(campaignId, outcome.message);
+    return { skipped: true, paused: true };
+  }
 
   if (giveUp) {
     const errMsg = outcome.message;
@@ -330,6 +342,9 @@ async function processEmailJob(job: Job<EmailJobData>) {
         error: detailMsg,
         messageId: protective.messageId,
       },
+    });
+    await recycleContact(userId, job.data.contactId).catch((err) => {
+      console.warn('[Recycle] Could not move failed address', job.data.contactId, err);
     });
 
     await maybeCompleteCampaign(campaignId);
@@ -387,9 +402,12 @@ worker.on('error', (err) => {
 });
 
 startSmtpTransportIdleSweep();
-void ensureSmtpSchema().catch((err) => {
-  console.error('[schema] SMTP schema check failed', err);
-});
+void ensureSmtpSchema()
+  .then(() => ensureListSchema())
+  .then(() => recycleProcessedContacts())
+  .catch((err) => {
+    console.error('[schema] Startup schema check failed', err);
+  });
 const trackingBase = buildTrackingBaseUrl();
 if (!/^https:\/\//i.test(trackingBase) || /localhost|127\.0\.0\.1/i.test(trackingBase)) {
   console.warn(
@@ -397,3 +415,14 @@ if (!/^https:\/\//i.test(trackingBase) || /localhost|127\.0\.0\.1/i.test(trackin
   );
 }
 console.log('[Worker] Email worker started');
+const SCHEDULE_POLL_MS = 30_000;
+async function runScheduleTick() {
+  try {
+    const started = await startDueCampaigns();
+    if (started > 0) console.log(`[Worker] Started ${started} scheduled campaign(s)`);
+  } catch (err) {
+    console.error('[Worker] Scheduled campaign check failed', err);
+  }
+}
+void runScheduleTick();
+setInterval(() => void runScheduleTick(), SCHEDULE_POLL_MS);

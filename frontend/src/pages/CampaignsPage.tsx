@@ -22,6 +22,8 @@ type CampaignMetadata = {
   bodyFormat?: 'text' | 'html';
   replyTo?: string;
   attachments?: { filename: string; contentType: string; content?: string }[];
+  pauseReason?: string;
+  pauseDetail?: string;
 };
 
 /** Campaign row from GET /campaigns (list). */
@@ -42,6 +44,7 @@ type CampaignListItem = {
   openedCount?: number;
   clickedCount?: number;
   list?: { name: string };
+  scheduledAt?: string | null;
 };
 
 type CampaignDetail = {
@@ -105,13 +108,23 @@ const POLL_MS_DETAIL = 500;
 
 function pollIntervalCampaignList(data: unknown): number | false {
   if (!Array.isArray(data)) return false;
-  return data.some((c: { status: string }) => c.status === 'QUEUED' || c.status === 'SENDING') ? POLL_MS_LIST : false;
+  if (data.some((c: { status: string }) => c.status === 'QUEUED' || c.status === 'SENDING')) return POLL_MS_LIST;
+  if (data.some((c: { status: string; scheduledAt?: string | null }) => c.status === 'PAUSED' || isScheduledDraft(c))) return 15000;
+  return false;
 }
 
 function pollIntervalCampaignDetail(data: unknown): number | false {
   const d = data as CampaignDetail | undefined;
   if (!d) return false;
   return d.status === 'QUEUED' || d.status === 'SENDING' ? POLL_MS_DETAIL : false;
+}
+
+function isScheduledDraft(c: { status: string; scheduledAt?: string | null }) {
+  return c.status === 'DRAFT' && !!c.scheduledAt && new Date(c.scheduledAt).getTime() > Date.now();
+}
+
+function campaignStatusLabel(c: { status: string; scheduledAt?: string | null }) {
+  return isScheduledDraft(c) ? 'SCHEDULED' : c.status;
 }
 
 function formatCampaignDate(iso?: string | null) {
@@ -127,6 +140,7 @@ const statusColors: Record<string, string> = {
   COMPLETED: 'bg-primary-500',
   FAILED: 'bg-red-500',
   PAUSED: 'bg-amber-600',
+  SCHEDULED: 'bg-amber-500',
 };
 
 const CLI_COLORS: Record<CliLine['type'], string> = {
@@ -165,6 +179,7 @@ export default function CampaignsPage() {
   const [bodyFormat, setBodyFormat] = useState<'text' | 'html'>('text');
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const [replyTo, setReplyTo] = useState('');
+  const [scheduledFor, setScheduledFor] = useState('');
   const [attachmentFiles, setAttachmentFiles] = useState<File[]>([]);
   const [createError, setCreateError] = useState('');
 
@@ -338,7 +353,7 @@ export default function CampaignsPage() {
       setCliLines((prev) => [
         ...prev,
         mkLine(
-          `[${cliTs()}] INFO  +${sd} skipped (suppression list)  │  ${skipped} skipped`,
+          `[${cliTs()}] INFO  +${sd} skipped (already sent, failed, or suppressed)  │  ${skipped} skipped`,
           'info'
         ),
       ]);
@@ -403,7 +418,12 @@ export default function CampaignsPage() {
         setCliLines((prev) => [
           ...prev,
           mkLine('', 'blank'),
-          mkLine(`[${cliTs()}] WARN  Campaign PAUSED by user — progress saved (${processed}/${totalRecipients} processed)`, 'warn'),
+          mkLine(
+            cliData?.metadata?.pauseReason === 'smtp'
+              ? `[${cliTs()}] WARN  Campaign PAUSED — SMTP unavailable. It resumes from the remaining addresses when the server is reactivated (${processed}/${totalRecipients} processed)`
+              : `[${cliTs()}] WARN  Campaign PAUSED — progress saved (${processed}/${totalRecipients} processed)`,
+            'warn'
+          ),
           mkLine('', 'blank'),
           mkLine('sparkmailer@vps:~$ █', 'cmd'),
         ]);
@@ -482,15 +502,26 @@ export default function CampaignsPage() {
       customHtml?: string;
       bodyFormat?: 'text' | 'html';
       replyTo?: string;
+      scheduledAt?: string;
       attachments?: { filename: string; contentType: string; content: string }[];
     }) => api.post('/campaigns', payload),
     {
-      onSuccess: () => {
+      onSuccess: (res) => {
+        const body = (res as { data?: { excludedCount?: number; scheduledAt?: string | null } }).data;
+        const excluded = body?.excludedCount ?? 0;
+        const excludedNote = excluded > 0
+          ? ` ${excluded} ${excluded === 1 ? 'address was' : 'addresses were'} left off because they were already sent or failed.`
+          : '';
         queryClient.invalidateQueries(['campaigns']);
         setCreateOpen(false);
         setName(''); setSubject(''); setListId(''); setTemplateId('');
-        setTextBody(''); setHtmlBody(''); setTextTouched(false); setHtmlTouched(false); setBodyFormat('text'); setReplyTo(''); setAttachmentFiles([]); setCreateError('');
-        setToast({ type: 'success', message: 'Campaign created. Press "Start Campaign" to send.' });
+        setTextBody(''); setHtmlBody(''); setTextTouched(false); setHtmlTouched(false); setBodyFormat('text'); setReplyTo(''); setScheduledFor(''); setAttachmentFiles([]); setCreateError('');
+        setToast({
+          type: 'success',
+          message: body?.scheduledAt
+            ? `Campaign scheduled for ${formatCampaignDate(body.scheduledAt)}.${excludedNote}`
+            : `Campaign created. Press "Start Campaign" to send.${excludedNote}`,
+        });
       },
       onError: (err: { response?: { data?: { error?: unknown } } }) => {
         const msg = String(err.response?.data?.error ?? 'Failed to create campaign');
@@ -687,6 +718,15 @@ export default function CampaignsPage() {
       setCreateError('Write a message, or select an HTML template.');
       return;
     }
+    let scheduledAt: string | undefined;
+    if (scheduledFor) {
+      const when = new Date(scheduledFor);
+      if (Number.isNaN(when.getTime()) || when.getTime() <= Date.now()) {
+        setCreateError('Choose a future date and time for the schedule.');
+        return;
+      }
+      scheduledAt = when.toISOString();
+    }
     if (attachmentFiles.length > MAX_ATTACHMENTS) {
       setCreateError(`Maximum ${MAX_ATTACHMENTS} attachments allowed.`);
       return;
@@ -698,6 +738,7 @@ export default function CampaignsPage() {
         customHtml: activeBody || undefined,
         bodyFormat: activeBody ? bodyFormat : undefined,
         replyTo: replyTo.trim() || undefined,
+        scheduledAt,
         attachments: attachmentsBase64?.length ? attachmentsBase64 : undefined,
       });
     };
@@ -761,12 +802,12 @@ export default function CampaignsPage() {
   const deliveryRate = stats?.deliveryRate ?? null;
   const campaignStats = stats?.campaigns ?? (() => {
     const counts = { total: campaigns.length, active: 0, scheduled: 0, completed: 0, draft: 0, paused: 0 };
-    campaigns.forEach((c: { status: string; scheduledAt?: string }) => {
+    campaigns.forEach((c: { status: string; scheduledAt?: string | null }) => {
       if (c.status === 'QUEUED' || c.status === 'SENDING') counts.active += 1;
       else if (c.status === 'COMPLETED') counts.completed += 1;
+      else if (isScheduledDraft(c)) counts.scheduled += 1;
       else if (c.status === 'DRAFT') counts.draft += 1;
       else if (c.status === 'PAUSED') counts.paused += 1;
-      else if (c.scheduledAt) counts.scheduled += 1;
     });
     return counts;
   })();
@@ -819,10 +860,11 @@ export default function CampaignsPage() {
                   <label className="tactical-label mb-1.5 normal-case text-neutral-400">Email list *</label>
                   <select value={listId} onChange={(e) => setListId(e.target.value)} className="tactical-input px-4 py-2 rounded" required>
                     <option value="">Select a list</option>
-                    {lists.map((l: { id: string; name: string; contactCount: number }) => (
+                    {lists.filter((l: { id: string; name: string; contactCount: number; isRecycle?: boolean }) => !l.isRecycle).map((l: { id: string; name: string; contactCount: number }) => (
                       <option key={l.id} value={l.id}>{l.name} ({l.contactCount} contacts)</option>
                     ))}
                   </select>
+                  <p className="text-xs text-neutral-500 mt-2">Addresses already sent or failed are left off this campaign.</p>
                 </div>
                 <div>
                   <label className="tactical-label mb-1.5 normal-case text-neutral-400">Template (optional)</label>
@@ -836,6 +878,16 @@ export default function CampaignsPage() {
                 <div>
                   <label className="tactical-label mb-1.5 normal-case text-neutral-400">Reply-To address (optional)</label>
                   <input type="email" value={replyTo} onChange={(e) => setReplyTo(e.target.value)} placeholder="reply@example.com" className="tactical-input px-4 py-2 rounded" />
+                </div>
+                <div>
+                  <label className="tactical-label mb-1.5 normal-case text-neutral-400">Schedule send (optional)</label>
+                  <input
+                    type="datetime-local"
+                    value={scheduledFor}
+                    onChange={(e) => setScheduledFor(e.target.value)}
+                    className="tactical-input px-4 py-2 rounded"
+                  />
+                  <p className="text-xs text-neutral-500 mt-2">Leave this empty to start the campaign yourself. A date and time sends it automatically.</p>
                 </div>
                 <div>
                   <label className="tactical-label mb-1.5 normal-case text-neutral-400">
@@ -914,7 +966,7 @@ export default function CampaignsPage() {
                 <div className="flex gap-2 pt-2">
                   <button type="button" onClick={() => { setCreateOpen(false); setAttachmentFiles([]); setCreateError(''); }} className="tactical-btn-ghost rounded">Cancel</button>
                   <button type="submit" disabled={createCampaign.isLoading} className="tactical-btn-primary rounded">
-                    {createCampaign.isLoading ? 'Creating…' : 'Create campaign'}
+                    {createCampaign.isLoading ? 'Creating…' : scheduledFor ? 'Schedule campaign' : 'Create campaign'}
                   </button>
                 </div>
               </form>
@@ -1055,9 +1107,12 @@ export default function CampaignsPage() {
                               <span className="truncate block min-w-0" title={c.subject}>{c.subject}</span>
                             </td>
                             <td className="py-4 px-4 align-top whitespace-nowrap">
-                              <span className={`inline-flex px-2 py-0.5 text-xs font-semibold rounded uppercase tracking-wider text-white ${statusColors[c.status] || 'bg-neutral-600'}`}>
-                                {c.status}
+                              <span className={`inline-flex px-2 py-0.5 text-xs font-semibold rounded uppercase tracking-wider text-white ${statusColors[campaignStatusLabel(c)] || 'bg-neutral-600'}`}>
+                                {campaignStatusLabel(c)}
                               </span>
+                              {isScheduledDraft(c) && (
+                                <p className="text-xs text-amber-300 mt-1">{formatCampaignDate(c.scheduledAt)}</p>
+                              )}
                             </td>
                             <td className="py-4 px-4 align-top">
                               <div className="flex flex-col gap-1 min-w-0">
@@ -1104,7 +1159,7 @@ export default function CampaignsPage() {
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded bg-primary-600 hover:bg-primary-500 text-white disabled:opacity-50 whitespace-nowrap transition-colors"
                                   >
                                     <Icon name="play_arrow" size={14} />
-                                    {startingId === c.id ? 'Starting…' : 'Start Campaign'}
+                                    {startingId === c.id ? 'Starting…' : isScheduledDraft(c) ? 'Start now' : 'Start Campaign'}
                                   </button>
                                 )}
                                 {/* Resume */}
@@ -1334,9 +1389,12 @@ export default function CampaignsPage() {
                     </div>
                     <div className="rounded-lg bg-surface-700/40 border border-white/[0.06] p-4">
                       <p className="tactical-label text-neutral-500 normal-case mb-1">Status</p>
-                      <span className={`inline-flex px-2 py-0.5 text-xs font-semibold rounded uppercase tracking-wider text-white ${statusColors[campaignDetail.status] || 'bg-neutral-600'}`}>
-                        {campaignDetail.status}
+                      <span className={`inline-flex px-2 py-0.5 text-xs font-semibold rounded uppercase tracking-wider text-white ${statusColors[campaignStatusLabel(campaignDetail)] || 'bg-neutral-600'}`}>
+                        {campaignStatusLabel(campaignDetail)}
                       </span>
+                      {campaignDetail.metadata?.pauseReason === 'smtp' && (
+                        <p className="text-xs text-amber-300 mt-2">SMTP sending paused. Reactivating the server continues from the addresses that have not been sent or failed.</p>
+                      )}
                     </div>
                     <div className="sm:col-span-2 rounded-lg bg-surface-700/40 border border-white/[0.06] p-4">
                       <p className="tactical-label text-neutral-500 normal-case mb-1">Email subject</p>

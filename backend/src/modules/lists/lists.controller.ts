@@ -5,6 +5,7 @@ import { prisma } from '../../utils/prisma';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import { parseImportEmailCandidates } from '../../utils/email-import-validation';
 import { zodErrorMessage } from '../../utils/zod-error';
+import { partitionMailingEmails } from '../../services/recycle-list';
 
 const createListSchema = z.object({
   name: z.string().min(1),
@@ -66,6 +67,10 @@ export async function update(req: AuthenticatedRequest, res: Response) {
     res.status(404).json({ error: 'List not found' });
     return;
   }
+  if (existing.isRecycle) {
+    res.status(400).json({ error: 'The Recycle List is managed automatically and cannot be renamed.' });
+    return;
+  }
   const list = await prisma.list.update({
     where: { id },
     data: parsed.data,
@@ -80,6 +85,10 @@ export async function remove(req: AuthenticatedRequest, res: Response) {
   });
   if (!existing) {
     res.status(404).json({ error: 'List not found' });
+    return;
+  }
+  if (existing.isRecycle) {
+    res.status(400).json({ error: 'The Recycle List keeps sent and failed addresses and cannot be deleted.' });
     return;
   }
   try {
@@ -106,16 +115,21 @@ export async function importEmails(req: AuthenticatedRequest, res: Response) {
     res.status(404).json({ error: 'List not found' });
     return;
   }
+  if (listRecord.isRecycle) {
+    res.status(400).json({ error: 'The Recycle List is filled automatically when an address is sent or permanently fails.' });
+    return;
+  }
   const parsed = importEmailsSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid emails array (max 100,000 strings)' });
     return;
   }
   const { validEmails, skippedInvalid, invalidSamples } = parseImportEmailCandidates(parsed.data.emails);
+  const { allowed, held } = await partitionMailingEmails(req.user!.id, validEmails);
   let added = 0;
-  if (validEmails.length > 0) {
+  if (allowed.length > 0) {
     const result = await prisma.contact.createMany({
-      data: validEmails.map((email) => ({ listId: id, email })),
+      data: allowed.map((email) => ({ listId: id, email })),
       skipDuplicates: true,
     });
     added = result.count;
@@ -129,6 +143,7 @@ export async function importEmails(req: AuthenticatedRequest, res: Response) {
     added,
     total: count,
     skippedInvalid,
+    skippedRecycled: held,
     invalidSamples,
   });
 }
@@ -140,6 +155,10 @@ export async function importFromFile(req: AuthenticatedRequest, res: Response) {
   });
   if (!listRecord) {
     res.status(404).json({ error: 'List not found' });
+    return;
+  }
+  if (listRecord.isRecycle) {
+    res.status(400).json({ error: 'The Recycle List is filled automatically when an address is sent or permanently fails.' });
     return;
   }
   const file = (req as unknown as { file?: { buffer: Buffer } }).file;
@@ -166,10 +185,11 @@ export async function importFromFile(req: AuthenticatedRequest, res: Response) {
     return;
   }
   const { validEmails, skippedInvalid, invalidSamples } = parseImportEmailCandidates(emails);
+  const { allowed, held } = await partitionMailingEmails(req.user!.id, validEmails);
   let added = 0;
-  if (validEmails.length > 0) {
+  if (allowed.length > 0) {
     const result = await prisma.contact.createMany({
-      data: validEmails.map((email) => ({ listId: id, email })),
+      data: allowed.map((email) => ({ listId: id, email })),
       skipDuplicates: true,
     });
     added = result.count;
@@ -183,6 +203,7 @@ export async function importFromFile(req: AuthenticatedRequest, res: Response) {
     added,
     total: count,
     skippedInvalid,
+    skippedRecycled: held,
     invalidSamples,
   });
 }
