@@ -20,7 +20,8 @@ import { htmlToPlainText, looksLikeHtml, plainTextToEmailHtml } from '../service
 import { buildTrackingBaseUrl } from '../services/email-headers.service';
 import { ensureSmtpSchema } from '../utils/ensure-smtp-schema';
 import { ensureListSchema } from '../utils/ensure-list-schema';
-import { pauseCampaignForSmtpOutage, startDueCampaigns } from '../services/campaign-send';
+import { pauseCampaignForSendLimit, pauseCampaignForSmtpOutage, startDueCampaigns } from '../services/campaign-send';
+import { claimCampaignSmtpSend, releaseCampaignSmtpSend } from '../services/smtp-send-limit';
 import { recycleContact, recycleProcessedContacts } from '../services/recycle-list';
 
 const connection = {
@@ -216,6 +217,16 @@ async function processEmailJob(job: Job<EmailJobData>) {
     smtpForFailure = smtp;
 
     try {
+      const reserved = await claimCampaignSmtpSend(campaignId, smtp.id, smtp.maxSendsPerCampaign);
+      if (!reserved) {
+        await pauseCampaignForSendLimit(
+          campaignId,
+          `${smtp.fromEmail} reached its limit of ${smtp.maxSendsPerCampaign} emails for this campaign`,
+          smtp.id
+        );
+        return { skipped: true, paused: true };
+      }
+
       await acquireSmtpMinuteSlot(smtp.id, smtp.maxSendsPerMinute);
 
       const transporter = acquirePooledSmtpTransport(smtp);
@@ -292,6 +303,9 @@ async function processEmailJob(job: Job<EmailJobData>) {
 
       return { success: true, messageId: info.messageId };
     } catch (err) {
+      await releaseCampaignSmtpSend(campaignId, smtp.id).catch((releaseErr) => {
+        console.warn('[SMTP limit] Could not release a reserved send', releaseErr);
+      });
       lastErr = err;
       if (shouldFailoverToAlternateSmtp(err)) {
         continue;

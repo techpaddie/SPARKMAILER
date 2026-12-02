@@ -215,6 +215,7 @@ model SmtpServer {
   weight              Int       @default(10) // Rotation weight (relative share when healthy)
   sendDelayMs         Int       @default(0) // Extra delay after each send via this server (milliseconds)
   maxSendsPerMinute   Int       @default(0) // Cap sends per calendar minute per server (0 = unlimited)
+  maxSendsPerCampaign Int       @default(0) // Cap accepted messages per campaign on this server (0 = unlimited)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -223,6 +224,14 @@ model SmtpServer {
   @@index([userId])
   @@index([isActive])
   @@index([healthScore])
+}
+
+model CampaignSmtpSend {
+  campaignId   String
+  smtpServerId String
+  sentCount    Int    @default(0)
+
+  @@id([campaignId, smtpServerId])
 }
 
 // System SMTP for notifications (license emails, etc.) - configured in admin Settings

@@ -18,6 +18,8 @@ router.post(
 );
 router.post('/:id/pause', campaignsController.pauseCampaign);
 router.post('/:id/resume', quotaCheckMiddleware('email'), campaignsController.resumeCampaign);
+router.post('/:id/continue-smtp', quotaCheckMiddleware('email'), campaignsController.continueWithSmtp);
+router.post('/:id/abort', campaignsController.abortCampaign);
 router.patch('/:id', campaignsController.updateCampaign);
 router.delete('/:id', campaignsController.deleteCampaign);
 

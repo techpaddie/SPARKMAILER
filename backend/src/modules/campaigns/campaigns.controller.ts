@@ -269,6 +269,15 @@ export async function pauseCampaign(req: AuthenticatedRequest, res: Response) {
 
 export async function resumeCampaign(req: AuthenticatedRequest, res: Response) {
   const { id } = req.params;
+  const existing = await prisma.campaign.findFirst({
+    where: { id, userId: req.user!.id },
+    select: { metadata: true },
+  });
+  const pauseReason = (existing?.metadata as { pauseReason?: string } | null)?.pauseReason;
+  if (pauseReason === 'smtp-limit') {
+    res.status(400).json({ error: 'This campaign is paused at an SMTP send limit. Choose another server or abort.' });
+    return;
+  }
   try {
     const result = await dispatchCampaignSend({
       campaignId: id,
@@ -284,6 +293,70 @@ export async function resumeCampaign(req: AuthenticatedRequest, res: Response) {
     }
     throw err;
   }
+}
+
+const continueSchema = z.object({
+  smtpServerId: z.string().uuid(),
+});
+
+export async function continueWithSmtp(req: AuthenticatedRequest, res: Response) {
+  const parsed = continueSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Choose an SMTP server to continue.' });
+    return;
+  }
+  const { id } = req.params;
+  const existing = await prisma.campaign.findFirst({
+    where: { id, userId: req.user!.id },
+    select: { status: true, metadata: true },
+  });
+  if (!existing) {
+    res.status(404).json({ error: 'Campaign not found' });
+    return;
+  }
+  const pauseReason = (existing.metadata as { pauseReason?: string } | null)?.pauseReason;
+  if (existing.status !== 'PAUSED' || pauseReason !== 'smtp-limit') {
+    res.status(400).json({ error: 'This campaign is not waiting on an SMTP send limit.' });
+    return;
+  }
+  try {
+    const result = await dispatchCampaignSend({
+      campaignId: id,
+      userId: req.user!.id,
+      allowedStatuses: ['PAUSED'],
+      countUsage: false,
+      smtpServerId: parsed.data.smtpServerId,
+    });
+    res.json({ success: true, queued: result.queued, skipped: result.skipped });
+  } catch (err) {
+    if (err instanceof CampaignSendError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function abortCampaign(req: AuthenticatedRequest, res: Response) {
+  const { id } = req.params;
+  const campaign = await prisma.campaign.findFirst({
+    where: { id, userId: req.user!.id },
+  });
+  if (!campaign) {
+    res.status(404).json({ error: 'Campaign not found' });
+    return;
+  }
+  const pauseReason = (campaign.metadata as { pauseReason?: string } | null)?.pauseReason;
+  if (campaign.status !== 'PAUSED' || pauseReason !== 'smtp-limit') {
+    res.status(400).json({ error: 'Only a campaign paused at an SMTP send limit can be aborted here.' });
+    return;
+  }
+  await prisma.campaign.update({
+    where: { id },
+    data: { status: 'CANCELLED', completedAt: new Date() },
+  });
+  publishCampaignTouch(req.user!.id, id);
+  res.json({ success: true });
 }
 
 export async function updateCampaign(req: AuthenticatedRequest, res: Response) {

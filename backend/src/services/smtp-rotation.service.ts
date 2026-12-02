@@ -14,6 +14,7 @@ export interface SmtpConfig {
   weight: number;
   sendDelayMs: number;
   maxSendsPerMinute: number;
+  maxSendsPerCampaign: number;
   lastUsedAt: Date | null;
 }
 
@@ -33,6 +34,7 @@ function mapServer(s: {
   weight: number;
   sendDelayMs: number | null;
   maxSendsPerMinute: number | null;
+  maxSendsPerCampaign: number | null;
   lastUsedAt: Date | null;
 }): SmtpConfig {
   const baseWeight = Math.max(MIN_WEIGHT, s.weight);
@@ -50,6 +52,7 @@ function mapServer(s: {
     weight: Math.max(MIN_WEIGHT, Math.round(baseWeight * healthFactor)),
     sendDelayMs: s.sendDelayMs ?? 0,
     maxSendsPerMinute: s.maxSendsPerMinute ?? 0,
+    maxSendsPerCampaign: s.maxSendsPerCampaign ?? 0,
     lastUsedAt: s.lastUsedAt,
   };
 }

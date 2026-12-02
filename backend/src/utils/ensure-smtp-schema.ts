@@ -54,5 +54,16 @@ END $$;
 
 export async function ensureSmtpSchema(): Promise<void> {
   await prisma.$executeRawUnsafe(REPAIR_SQL);
+  await prisma.$executeRawUnsafe(
+    'ALTER TABLE "SmtpServer" ADD COLUMN IF NOT EXISTS "maxSendsPerCampaign" INTEGER NOT NULL DEFAULT 0'
+  );
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "CampaignSmtpSend" (
+      "campaignId" TEXT NOT NULL,
+      "smtpServerId" TEXT NOT NULL,
+      "sentCount" INTEGER NOT NULL DEFAULT 0,
+      CONSTRAINT "CampaignSmtpSend_pkey" PRIMARY KEY ("campaignId", "smtpServerId")
+    )
+  `);
   console.log('[schema] SMTP server table is ready');
 }

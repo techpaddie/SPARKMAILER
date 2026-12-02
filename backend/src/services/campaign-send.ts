@@ -14,6 +14,7 @@ type CampaignMetadata = {
   attachments?: { filename: string; contentType: string; content: string }[];
   pauseReason?: string;
   pauseDetail?: string;
+  limitSmtpServerId?: string;
 };
 
 const SENDABLE_STATUSES = ['DRAFT', 'QUEUED', 'PAUSED'] as const;
@@ -37,6 +38,7 @@ function withoutPause(metadata: CampaignMetadata): CampaignMetadata {
   const next = { ...metadata };
   delete next.pauseReason;
   delete next.pauseDetail;
+  delete next.limitSmtpServerId;
   return next;
 }
 
@@ -61,6 +63,28 @@ export async function pauseCampaignForSmtpOutage(campaignId: string, detail: str
   console.warn(`[Campaign] Paused ${campaignId} until SMTP is available: ${detail}`);
 }
 
+export async function pauseCampaignForSendLimit(campaignId: string, detail: string, smtpServerId: string) {
+  const campaign = await prisma.campaign.findUnique({ where: { id: campaignId } });
+  if (!campaign) return;
+  if (campaign.status !== 'SENDING' && campaign.status !== 'QUEUED') return;
+
+  const metadata = asMetadata(campaign.metadata);
+  await prisma.campaign.update({
+    where: { id: campaignId },
+    data: {
+      status: 'PAUSED',
+      metadata: {
+        ...metadata,
+        pauseReason: 'smtp-limit',
+        pauseDetail: detail.slice(0, 500),
+        limitSmtpServerId: smtpServerId,
+      },
+    },
+  });
+  publishCampaignTouch(campaign.userId, campaignId);
+  console.warn(`[Campaign] Paused ${campaignId} at SMTP send limit: ${detail}`);
+}
+
 async function quotaAllows(userId: string, mode: 'start' | 'resume'): Promise<boolean> {
   if (env.SKIP_QUOTA_CHECK) return true;
   const user = await prisma.user.findUnique({
@@ -82,6 +106,7 @@ export async function dispatchCampaignSend(input: {
   userId: string;
   allowedStatuses: SendableStatus[];
   countUsage: boolean;
+  smtpServerId?: string;
 }): Promise<{ queued: number; skipped: number }> {
   const campaign = await prisma.campaign.findFirst({
     where: { id: input.campaignId, userId: input.userId },
@@ -99,7 +124,23 @@ export async function dispatchCampaignSend(input: {
       400
     );
   }
-  const primary = smtpRotationService.selectSmtp(pool);
+  const chosen = input.smtpServerId ? pool.find((server) => server.id === input.smtpServerId) : undefined;
+  if (input.smtpServerId && !chosen) {
+    throw new CampaignSendError('That SMTP server is not available. It must be active, healthy, and enabled for campaigns.', 400);
+  }
+  if (chosen && chosen.maxSendsPerCampaign > 0) {
+    const used = await prisma.$queryRaw<{ sentCount: number }[]>`
+      SELECT "sentCount" FROM "CampaignSmtpSend"
+      WHERE "campaignId" = ${campaign.id} AND "smtpServerId" = ${chosen.id}
+    `;
+    if ((used[0]?.sentCount ?? 0) >= chosen.maxSendsPerCampaign) {
+      throw new CampaignSendError(
+        'That SMTP server has already reached its send limit for this campaign. Raise the limit or pick another server.',
+        400
+      );
+    }
+  }
+  const primary = chosen ?? smtpRotationService.selectSmtp(pool);
   if (!primary) throw new CampaignSendError('Could not select an SMTP server for this campaign.', 400);
 
   const claimed = await prisma.campaign.updateMany({
@@ -129,7 +170,7 @@ export async function dispatchCampaignSend(input: {
     }
 
     const peers = pool.filter((server) => server.fromEmail.toLowerCase() === primary.fromEmail.toLowerCase());
-    const useDistributedRotation = peers.length > 1;
+    const useDistributedRotation = !input.smtpServerId && peers.length > 1;
     const metadata = asMetadata(campaign.metadata);
     const message = resolveCampaignMessage({
       customBody: metadata.htmlContent,

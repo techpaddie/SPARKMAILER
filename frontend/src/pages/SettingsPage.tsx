@@ -22,6 +22,7 @@ type SmtpServerItem = {
   weight: number;
   sendDelayMs: number;
   maxSendsPerMinute: number;
+  maxSendsPerCampaign?: number;
 };
 
 function SmtpDeliveryControlsRow({
@@ -33,26 +34,29 @@ function SmtpDeliveryControlsRow({
 }: {
   server: SmtpServerItem;
   statusBadge: ReturnType<typeof smtpStatusBadge>;
-  onSave: (data: { weight: number; sendDelayMs: number; maxSendsPerMinute: number }) => void;
+  onSave: (data: { weight: number; sendDelayMs: number; maxSendsPerMinute: number; maxSendsPerCampaign: number }) => void;
   isSaving: boolean;
   saveError: string | null;
 }) {
   const [weight, setWeight] = useState(String(server.weight ?? 10));
   const [sendDelayMs, setSendDelayMs] = useState(String(server.sendDelayMs ?? 0));
   const [maxSendsPerMinute, setMaxSendsPerMinute] = useState(String(server.maxSendsPerMinute ?? 0));
+  const [maxSendsPerCampaign, setMaxSendsPerCampaign] = useState(String(server.maxSendsPerCampaign ?? 0));
   const [localErr, setLocalErr] = useState('');
 
   useEffect(() => {
     setWeight(String(server.weight ?? 10));
     setSendDelayMs(String(server.sendDelayMs ?? 0));
     setMaxSendsPerMinute(String(server.maxSendsPerMinute ?? 0));
+    setMaxSendsPerCampaign(String(server.maxSendsPerCampaign ?? 0));
     setLocalErr('');
-  }, [server.id, server.weight, server.sendDelayMs, server.maxSendsPerMinute]);
+  }, [server.id, server.weight, server.sendDelayMs, server.maxSendsPerMinute, server.maxSendsPerCampaign]);
 
   const dirty =
     weight !== String(server.weight ?? 10) ||
     sendDelayMs !== String(server.sendDelayMs ?? 0) ||
-    maxSendsPerMinute !== String(server.maxSendsPerMinute ?? 0);
+    maxSendsPerMinute !== String(server.maxSendsPerMinute ?? 0) ||
+    maxSendsPerCampaign !== String(server.maxSendsPerCampaign ?? 0);
 
   const trySave = () => {
     setLocalErr('');
@@ -67,11 +71,16 @@ function SmtpDeliveryControlsRow({
       setLocalErr('Delay: 0–120000 ms');
       return;
     }
+    const cap = parseInt(maxSendsPerCampaign, 10);
     if (Number.isNaN(m) || m < 0 || m > 10_000) {
       setLocalErr('Max/min: 0–10000 (0 = unlimited)');
       return;
     }
-    onSave({ weight: w, sendDelayMs: d, maxSendsPerMinute: m });
+    if (Number.isNaN(cap) || cap < 0 || cap > 1_000_000) {
+      setLocalErr('Campaign limit: 0–1000000 (0 = unlimited)');
+      return;
+    }
+    onSave({ weight: w, sendDelayMs: d, maxSendsPerMinute: m, maxSendsPerCampaign: cap });
   };
 
   const err = localErr || saveError;
@@ -121,6 +130,17 @@ function SmtpDeliveryControlsRow({
           onChange={(e) => setMaxSendsPerMinute(e.target.value)}
           className="tactical-input py-1.5 text-sm w-full min-w-[4rem] max-w-[7rem]"
           title="0 = no limit"
+        />
+      </td>
+      <td className="py-3 px-2 align-top">
+        <input
+          type="number"
+          min={0}
+          max={1000000}
+          value={maxSendsPerCampaign}
+          onChange={(e) => setMaxSendsPerCampaign(e.target.value)}
+          className="tactical-input py-1.5 text-sm w-full min-w-[4rem] max-w-[7rem]"
+          title="Accepted emails per campaign on this server. 0 = no limit. Sending pauses when the limit is reached."
         />
       </td>
       <td className="py-3 px-2 align-top">
@@ -190,6 +210,7 @@ export default function SettingsPage() {
     weight: string;
     sendDelayMs: string;
     maxSendsPerMinute: string;
+    maxSendsPerCampaign: string;
   }>({
     name: '',
     host: '',
@@ -202,6 +223,7 @@ export default function SettingsPage() {
     weight: '10',
     sendDelayMs: '0',
     maxSendsPerMinute: '0',
+    maxSendsPerCampaign: '0',
   });
   const [editingSmtpId, setEditingSmtpId] = useState<string | null>(null);
   const [smtpError, setSmtpError] = useState('');
@@ -225,7 +247,7 @@ export default function SettingsPage() {
         queryClient.invalidateQueries(['smtp-servers']);
         queryClient.invalidateQueries(['dashboard-stats']);
         queryClient.invalidateQueries(['deliverability-summary']);
-        setSmtpForm({ name: '', host: '', port: '587', secure: false, username: '', password: '', fromEmail: '', fromName: '', weight: '10', sendDelayMs: '0', maxSendsPerMinute: '0' });
+        setSmtpForm({ name: '', host: '', port: '587', secure: false, username: '', password: '', fromEmail: '', fromName: '', weight: '10', sendDelayMs: '0', maxSendsPerMinute: '0', maxSendsPerCampaign: '0' });
         setSmtpError('');
       },
       onError: (err: unknown) => {
@@ -241,7 +263,7 @@ export default function SettingsPage() {
         queryClient.invalidateQueries(['dashboard-stats']);
         queryClient.invalidateQueries(['deliverability-summary']);
         setEditingSmtpId(null);
-        setSmtpForm({ name: '', host: '', port: '587', secure: false, username: '', password: '', fromEmail: '', fromName: '', weight: '10', sendDelayMs: '0', maxSendsPerMinute: '0' });
+        setSmtpForm({ name: '', host: '', port: '587', secure: false, username: '', password: '', fromEmail: '', fromName: '', weight: '10', sendDelayMs: '0', maxSendsPerMinute: '0', maxSendsPerCampaign: '0' });
         setSmtpError('');
       },
       onError: (err: unknown) => {
@@ -273,7 +295,7 @@ export default function SettingsPage() {
   const [deliverySaveError, setDeliverySaveError] = useState<{ id: string; message: string } | null>(null);
 
   const patchDeliverySettings = useMutation(
-    ({ id, data }: { id: string; data: { weight: number; sendDelayMs: number; maxSendsPerMinute: number } }) =>
+    ({ id, data }: { id: string; data: { weight: number; sendDelayMs: number; maxSendsPerMinute: number; maxSendsPerCampaign: number } }) =>
       api.patch(`/smtp-servers/${id}`, data),
     {
       onMutate: ({ id }) => {
@@ -329,6 +351,7 @@ export default function SettingsPage() {
         weight: Math.min(1000, Math.max(1, parseInt(smtpForm.weight, 10) || 10)),
         sendDelayMs: Math.min(120_000, Math.max(0, parseInt(smtpForm.sendDelayMs, 10) || 0)),
         maxSendsPerMinute: Math.min(10_000, Math.max(0, parseInt(smtpForm.maxSendsPerMinute, 10) || 0)),
+        maxSendsPerCampaign: Math.min(1_000_000, Math.max(0, parseInt(smtpForm.maxSendsPerCampaign, 10) || 0)),
       };
       if (smtpForm.password) payload.password = smtpForm.password;
       updateSmtp.mutate({ id: editingSmtpId, data: payload });
@@ -345,6 +368,7 @@ export default function SettingsPage() {
         weight: Math.min(1000, Math.max(1, parseInt(smtpForm.weight, 10) || 10)),
         sendDelayMs: Math.min(120_000, Math.max(0, parseInt(smtpForm.sendDelayMs, 10) || 0)),
         maxSendsPerMinute: Math.min(10_000, Math.max(0, parseInt(smtpForm.maxSendsPerMinute, 10) || 0)),
+        maxSendsPerCampaign: Math.min(1_000_000, Math.max(0, parseInt(smtpForm.maxSendsPerCampaign, 10) || 0)),
       });
     }
   };
@@ -484,6 +508,7 @@ export default function SettingsPage() {
                             weight: String((s as SmtpServerItem).weight ?? 10),
                             sendDelayMs: String((s as SmtpServerItem).sendDelayMs ?? 0),
                             maxSendsPerMinute: String((s as SmtpServerItem).maxSendsPerMinute ?? 0),
+                            maxSendsPerCampaign: String((s as SmtpServerItem).maxSendsPerCampaign ?? 0),
                           });
                         }}
                         className="tactical-btn-ghost rounded text-sm"
@@ -593,7 +618,7 @@ export default function SettingsPage() {
               </div>
               <div className="space-y-1.5 sm:col-span-2 rounded-lg border border-white/[0.06] p-4 bg-surface-800/30">
                 <p className="text-xs font-semibold text-neutral-300 mb-3 font-heading tracking-tight">Sending pace & rotation (also editable on Email Delivery)</p>
-                <div className="grid sm:grid-cols-3 gap-4">
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div className="space-y-1.5">
                     <label className="tactical-label normal-case text-neutral-400">Rotation weight</label>
                     <input
@@ -629,6 +654,18 @@ export default function SettingsPage() {
                       title="0 = no cap (per SMTP, enforced by worker)"
                     />
                   </div>
+                  <div className="space-y-1.5">
+                    <label className="tactical-label normal-case text-neutral-400">Max emails per campaign</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      value={smtpForm.maxSendsPerCampaign}
+                      onChange={(e) => setSmtpForm((f) => ({ ...f, maxSendsPerCampaign: e.target.value }))}
+                      className="tactical-input"
+                      title="0 = no limit. Sending pauses when this many messages are accepted on this server."
+                    />
+                  </div>
                 </div>
               </div>
             </div>
@@ -658,7 +695,7 @@ export default function SettingsPage() {
                       fromName: '',
                       weight: '10',
                       sendDelayMs: '0',
-                      maxSendsPerMinute: '0',
+                      maxSendsPerMinute: '0', maxSendsPerCampaign: '0',
                     });
                   }}
                   className="tactical-btn-ghost rounded text-sm"
@@ -703,11 +740,11 @@ export default function SettingsPage() {
                   <div className="p-5 border-b border-white/[0.06]">
                     <h3 className="font-semibold text-neutral-100 mb-1">Active SMTPs — pacing & throttling</h3>
                     <p className="text-sm text-neutral-500">
-                      <strong className="text-neutral-400">Delay after send</strong> adds extra wait time after each successful message on that SMTP. <strong className="text-neutral-400">Max sends/min</strong> caps volume per calendar minute per server (shared across workers via Redis). Use <strong className="text-neutral-400">0</strong> for no limit.
+                      <strong className="text-neutral-400">Delay after send</strong> adds extra wait time after each successful message on that SMTP. <strong className="text-neutral-400">Max sends/min</strong> caps volume per calendar minute per server. <strong className="text-neutral-400">Per campaign</strong> pauses that campaign when the server has accepted that many messages, so you can switch SMTP servers or stop. Use <strong className="text-neutral-400">0</strong> for no limit.
                     </p>
                   </div>
                   <ScrollableListRegion ariaLabel="SMTP delivery pacing settings" className="px-2 pb-2">
-                    <table className="w-full min-w-[640px] table-fixed border-collapse text-sm">
+                    <table className="w-full min-w-[760px] table-fixed border-collapse text-sm">
                       <thead className="sticky top-0 z-10 bg-surface-900/95 backdrop-blur-sm border-b border-white/[0.08]">
                         <tr>
                           <th className="text-left py-3 px-3 text-xs font-medium text-neutral-500 font-sans whitespace-nowrap">Server</th>
@@ -715,6 +752,7 @@ export default function SettingsPage() {
                           <th className="text-left py-3 px-2 text-xs font-medium text-neutral-500 font-sans whitespace-nowrap">Weight</th>
                           <th className="text-left py-3 px-2 text-xs font-medium text-neutral-500 font-sans whitespace-nowrap">Delay (ms)</th>
                           <th className="text-left py-3 px-2 text-xs font-medium text-neutral-500 font-sans whitespace-nowrap">Max/min</th>
+                          <th className="text-left py-3 px-2 text-xs font-medium text-neutral-500 font-sans whitespace-nowrap">Per campaign</th>
                           <th className="text-left py-3 px-2 text-xs font-medium text-neutral-500 font-sans whitespace-nowrap" />
                         </tr>
                       </thead>
@@ -727,6 +765,7 @@ export default function SettingsPage() {
                               weight: s.weight ?? 10,
                               sendDelayMs: s.sendDelayMs ?? 0,
                               maxSendsPerMinute: s.maxSendsPerMinute ?? 0,
+                              maxSendsPerCampaign: s.maxSendsPerCampaign ?? 0,
                             }}
                             statusBadge={smtpStatusBadge(s)}
                             isSaving={patchDeliverySettings.isLoading && patchDeliverySettings.variables?.id === s.id}

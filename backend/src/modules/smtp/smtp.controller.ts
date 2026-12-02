@@ -24,6 +24,7 @@ const createSchema = z.object({
   weight: z.coerce.number().int().min(1).max(1000).optional(),
   sendDelayMs: z.coerce.number().int().min(0).max(120_000).optional(),
   maxSendsPerMinute: z.coerce.number().int().min(0).max(10_000).optional(),
+  maxSendsPerCampaign: z.coerce.number().int().min(0).max(1_000_000).optional(),
   /** When false, server is not used for campaigns or rotation (SMTP test still works). */
   bulkSendEnabled: z.boolean().optional(),
 });
@@ -51,6 +52,7 @@ function toPublic(server: {
   weight: number;
   sendDelayMs: number;
   maxSendsPerMinute: number;
+  maxSendsPerCampaign: number;
   bulkSendEnabled: boolean;
 }) {
   return {
@@ -67,6 +69,7 @@ function toPublic(server: {
     weight: server.weight,
     sendDelayMs: server.sendDelayMs,
     maxSendsPerMinute: server.maxSendsPerMinute,
+    maxSendsPerCampaign: server.maxSendsPerCampaign,
     bulkSendEnabled: server.bulkSendEnabled,
   };
 }
@@ -117,6 +120,7 @@ export async function create(req: AuthenticatedRequest, res: Response) {
         weight: parsed.data.weight ?? 10,
         sendDelayMs: parsed.data.sendDelayMs ?? 0,
         maxSendsPerMinute: parsed.data.maxSendsPerMinute ?? 0,
+        maxSendsPerCampaign: parsed.data.maxSendsPerCampaign ?? 0,
         bulkSendEnabled: parsed.data.bulkSendEnabled ?? true,
       },
     });
@@ -153,6 +157,7 @@ export async function update(req: AuthenticatedRequest, res: Response) {
     weight?: number;
     sendDelayMs?: number;
     maxSendsPerMinute?: number;
+    maxSendsPerCampaign?: number;
     bulkSendEnabled?: boolean;
       passwordEnc?: string;
     } = { ...rest };
