@@ -848,6 +848,17 @@ export default function CampaignsPage() {
                 <p className="tactical-label mt-1 normal-case text-neutral-500">Write the email in normal text. Choose a template only when you want an HTML design.</p>
               </div>
               <form onSubmit={handleCreate} className="p-6 space-y-4">
+                <div className="rounded-lg border border-primary-500/40 bg-primary-500/10 p-4">
+                  <label className="block text-sm font-semibold text-neutral-100 mb-1" htmlFor="campaign-schedule">Schedule send</label>
+                  <p className="text-xs text-neutral-300 mb-3">Optional. Pick a date and time to send automatically, or leave it empty and start the campaign yourself.</p>
+                  <input
+                    id="campaign-schedule"
+                    type="datetime-local"
+                    value={scheduledFor}
+                    onChange={(e) => setScheduledFor(e.target.value)}
+                    className="tactical-input px-4 py-2 rounded text-neutral-100"
+                  />
+                </div>
                 <div>
                   <label className="tactical-label mb-1.5 normal-case text-neutral-400">Campaign name *</label>
                   <input type="text" value={name} onChange={(e) => setName(e.target.value)} className="tactical-input px-4 py-2 rounded" required />
@@ -878,16 +889,6 @@ export default function CampaignsPage() {
                 <div>
                   <label className="tactical-label mb-1.5 normal-case text-neutral-400">Reply-To address (optional)</label>
                   <input type="email" value={replyTo} onChange={(e) => setReplyTo(e.target.value)} placeholder="reply@example.com" className="tactical-input px-4 py-2 rounded" />
-                </div>
-                <div>
-                  <label className="tactical-label mb-1.5 normal-case text-neutral-400">Schedule send (optional)</label>
-                  <input
-                    type="datetime-local"
-                    value={scheduledFor}
-                    onChange={(e) => setScheduledFor(e.target.value)}
-                    className="tactical-input px-4 py-2 rounded"
-                  />
-                  <p className="text-xs text-neutral-500 mt-2">Leave this empty to start the campaign yourself. A date and time sends it automatically.</p>
                 </div>
                 <div>
                   <label className="tactical-label mb-1.5 normal-case text-neutral-400">

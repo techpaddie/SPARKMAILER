@@ -17,7 +17,7 @@ export async function findProcessedEmails(userId: string, emails: string[]): Pro
       INNER JOIN "Contact" c ON c.id = r."contactId"
       INNER JOIN "Campaign" camp ON camp.id = r."campaignId"
       WHERE camp."userId" = ${userId}
-        AND r.status IN (${Prisma.join(PROCESSED_STATUSES)})
+        AND r.status::text IN (${Prisma.join(PROCESSED_STATUSES)})
         AND lower(c.email) IN (${Prisma.join(chunk)})
     `);
     rows.forEach((row) => found.add(row.email));

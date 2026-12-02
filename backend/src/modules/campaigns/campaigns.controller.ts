@@ -124,12 +124,14 @@ export async function create(req: AuthenticatedRequest, res: Response) {
     },
   });
 
-  await prisma.campaignRecipient.createMany({
-    data: eligible.map((c) => ({
-      campaignId: campaign.id,
-      contactId: c.id,
-    })),
-  });
+  if (eligible.length > 0) {
+    await prisma.campaignRecipient.createMany({
+      data: eligible.map((c) => ({
+        campaignId: campaign.id,
+        contactId: c.id,
+      })),
+    });
+  }
 
   res.status(201).json({ ...campaign, excludedCount: contacts.length - eligible.length });
 }
