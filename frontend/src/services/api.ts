@@ -1,5 +1,6 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { useAuthStore } from '../context/authStore';
+import { endExpiredSession } from '../utils/session';
 
 export const apiBaseURL = import.meta.env.VITE_API_URL ?? '/api';
 
@@ -17,32 +18,37 @@ function getToken(): string | null {
   return slice?.accessToken ?? null;
 }
 
-let refreshAccessPromise: Promise<string | null> | null = null;
+const refreshPromises = new Map<'user' | 'admin', Promise<string | null>>();
+
+export function refreshStoredAccessToken(scope: 'user' | 'admin'): Promise<string | null> {
+  const existing = refreshPromises.get(scope);
+  if (existing) return existing;
+  const promise = (async () => {
+    const state = useAuthStore.getState();
+    const slice = scope === 'admin' ? state.adminAuth : state.userAuth;
+    const refreshToken = slice?.refreshToken ?? null;
+    if (!refreshToken) return null;
+    try {
+      const { data } = await axios.post<{ accessToken: string }>(
+        `${apiBaseURL}/auth/refresh`,
+        { refreshToken },
+        { headers: { 'Content-Type': 'application/json' }, withCredentials: true }
+      );
+      useAuthStore.getState().setAccessToken(scope, data.accessToken);
+      return data.accessToken;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    refreshPromises.delete(scope);
+  });
+  refreshPromises.set(scope, promise);
+  return promise;
+}
 
 function refreshAccessToken(): Promise<string | null> {
-  if (!refreshAccessPromise) {
-    refreshAccessPromise = (async () => {
-      const isAdmin = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
-      const state = useAuthStore.getState();
-      const slice = isAdmin ? state.adminAuth : state.userAuth;
-      const refreshToken = slice?.refreshToken ?? null;
-      if (!refreshToken) return null;
-      try {
-        const { data } = await axios.post<{ accessToken: string }>(
-          `${apiBaseURL}/auth/refresh`,
-          { refreshToken },
-          { headers: { 'Content-Type': 'application/json' }, withCredentials: true }
-        );
-        useAuthStore.getState().setToken(data.accessToken);
-        return data.accessToken;
-      } catch {
-        return null;
-      }
-    })().finally(() => {
-      refreshAccessPromise = null;
-    });
-  }
-  return refreshAccessPromise;
+  const isAdmin = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
+  return refreshStoredAccessToken(isAdmin ? 'admin' : 'user');
 }
 
 api.interceptors.request.use((config) => {
@@ -73,8 +79,7 @@ api.interceptors.response.use(
         }
       }
       const isAdminPath = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
-      useAuthStore.getState().logout(isAdminPath ? 'admin' : 'user');
-      window.location.href = isAdminPath ? '/admin/login' : '/login';
+      endExpiredSession(isAdminPath ? 'admin' : 'user');
     }
     return Promise.reject(err);
   }

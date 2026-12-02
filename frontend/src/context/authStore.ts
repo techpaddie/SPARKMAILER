@@ -21,6 +21,7 @@ interface AuthState {
   _hasHydrated: boolean;
   setAuth: (accessToken: string, refreshToken: string, user: User) => void;
   setToken: (accessToken: string) => void;
+  setAccessToken: (scope: 'user' | 'admin', accessToken: string) => void;
   updateCurrentUser: (user: Partial<User>) => void;
   logout: (scope?: 'user' | 'admin' | 'all') => void;
 }
@@ -44,6 +45,12 @@ export const useAuthStore = create<AuthState>()(
           const isAdmin = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
           if (isAdmin && state.adminAuth) return { ...state, adminAuth: { ...state.adminAuth, accessToken } };
           if (!isAdmin && state.userAuth) return { ...state, userAuth: { ...state.userAuth, accessToken } };
+          return state;
+        }),
+      setAccessToken: (scope, accessToken) =>
+        set((state) => {
+          if (scope === 'admin' && state.adminAuth) return { ...state, adminAuth: { ...state.adminAuth, accessToken } };
+          if (scope === 'user' && state.userAuth) return { ...state, userAuth: { ...state.userAuth, accessToken } };
           return state;
         }),
       updateCurrentUser: (user) =>

@@ -3,10 +3,12 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import { api } from '../services/api';
 import { useAuthStore } from '../context/authStore';
+import { consumeSessionExpiredNotice } from '../utils/session';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [sessionExpired] = useState(() => consumeSessionExpiredNotice());
   const navigate = useNavigate();
   const setAuth = useAuthStore((s) => s.setAuth);
 
@@ -45,6 +47,9 @@ export default function LoginPage() {
           className="tactical-card rounded-lg p-8 border-t-2 border-t-primary-500/50"
         >
           <h2 className="font-heading font-semibold text-lg text-neutral-100 mb-6 tracking-tight">Sign in</h2>
+          {sessionExpired ? (
+            <p className="mb-4 text-sm text-amber-200">Your session expired. Sign in again to continue.</p>
+          ) : null}
           <div className="space-y-4">
             <div>
               <label className="tactical-label mb-1.5 normal-case text-neutral-400">Email</label>

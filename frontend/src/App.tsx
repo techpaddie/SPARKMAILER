@@ -27,6 +27,7 @@ import HomePage from './pages/HomePage';
 import ContactPage from './pages/ContactPage';
 import StatusPage from './pages/StatusPage';
 import CookieConsentManager from './components/CookieConsentManager';
+import SessionGuard from './components/SessionGuard';
 import AdminCookieDataPage from './pages/admin/AdminCookieDataPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -90,6 +91,7 @@ export default function App() {
     <ToastProvider>
     <BrowserRouter>
       <CookieConsentManager />
+      <SessionGuard />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/activate" element={<ActivatePage />} />

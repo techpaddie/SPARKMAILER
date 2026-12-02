@@ -5,8 +5,8 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
-import rateLimit from 'express-rate-limit';
 import { env } from './config';
+import { accountLimiter, apiLimiter, recipientLimiter, writeLimiter } from './middleware/rate-limit';
 import authRoutes from './modules/auth/auth.routes';
 import adminRoutes from './modules/admin/admin.routes';
 import campaignsRoutes from './modules/campaigns/campaigns.routes';
@@ -56,20 +56,11 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-/* Generous limit: dashboards poll multiple endpoints; many users may share one NAT IP. */
-app.use(
-  rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 3000,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: {
-      error: 'Too many requests from this network. Please wait a few minutes and try again.',
-    },
-  })
-);
-
 app.get('/health', (_, res) => res.json({ status: 'ok' }));
+
+app.use('/api', apiLimiter, accountLimiter, writeLimiter);
+app.use('/track', recipientLimiter);
+app.use('/unsubscribe', recipientLimiter);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);

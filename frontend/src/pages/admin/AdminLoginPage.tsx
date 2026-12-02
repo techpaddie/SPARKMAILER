@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
 import { useAuthStore } from '../../context/authStore';
+import { consumeSessionExpiredNotice } from '../../utils/session';
 
 export default function AdminLoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [sessionExpired] = useState(() => consumeSessionExpiredNotice());
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
   const setAuth = useAuthStore((s) => s.setAuth);
@@ -39,6 +41,9 @@ export default function AdminLoginPage() {
         </div>
         <form onSubmit={handleSubmit} className="tactical-card border-t-2 border-t-amber-500/50 rounded-lg p-8">
           <h2 className="font-heading text-xl font-semibold mb-6 text-neutral-100 tracking-tight">Admin sign in</h2>
+          {sessionExpired ? (
+            <p className="mb-4 text-sm text-amber-200">Your session expired. Sign in again to continue.</p>
+          ) : null}
           <div className="space-y-4">
             <div>
               <label className="tactical-label mb-1.5 normal-case text-neutral-400">Email</label>
