@@ -32,10 +32,24 @@ function bareAddress(value: string): string {
   return (wrapped?.[1] ?? cleaned).trim();
 }
 
+/** Keep the person's name. Drop bulk labels such as [MASSMAIL] and wrapping quotes. */
+export function cleanDisplayName(name: string): string {
+  let value = safeHeaderValue(name).replace(/[\u200B-\u200D\uFEFF]/g, '');
+  let previous = '';
+  while (value && value !== previous) {
+    previous = value;
+    value = value.replace(/\s+/g, ' ').trim();
+    value = value.replace(/^["']+|["']+$/g, '').trim();
+    value = value.replace(/\[\s*massmail\s*\]/gi, ' ').trim();
+    value = value.replace(/^(?:\s*\[[^\]@]{1,40}\]\s*)+/, '').trim();
+  }
+  return value.replace(/\s+/g, ' ').trim();
+}
+
 /** Display names are passed as a structured address so the mailer can encode them. */
 export function mailboxFrom(address: string, name?: string | null): string | { name: string; address: string } {
   const bare = bareAddress(address);
-  const display = name ? safeHeaderValue(name) : '';
+  const display = name ? cleanDisplayName(name) : '';
   if (!display) return bare;
   return { name: display, address: bare };
 }

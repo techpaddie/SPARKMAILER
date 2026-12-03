@@ -7,7 +7,7 @@ import { zodErrorMessage } from '../../utils/zod-error';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import nodemailer from 'nodemailer';
 import { resolveTxt } from 'dns/promises';
-import { buildProtectiveHeaders, sanitizeMailSubject } from '../../services/email-headers.service';
+import { buildProtectiveHeaders, cleanDisplayName, sanitizeMailSubject } from '../../services/email-headers.service';
 import { smtpRotationService } from '../../services/smtp-rotation.service';
 import { resumeSmtpPausedCampaigns } from '../../services/campaign-send';
 import { extractNodemailerSmtpMeta } from '../../utils/nodemailer-error-meta';
@@ -63,7 +63,7 @@ function toPublic(server: {
     secure: server.secure,
     username: server.username,
     fromEmail: server.fromEmail,
-    fromName: server.fromName,
+    fromName: server.fromName ? cleanDisplayName(server.fromName) || null : null,
     isActive: server.isActive,
     healthScore: server.healthScore,
     weight: server.weight,
@@ -116,7 +116,7 @@ export async function create(req: AuthenticatedRequest, res: Response) {
         username: parsed.data.username,
         passwordEnc,
         fromEmail: parsed.data.fromEmail,
-        fromName: parsed.data.fromName ?? null,
+        fromName: parsed.data.fromName ? cleanDisplayName(parsed.data.fromName) || null : null,
         weight: parsed.data.weight ?? 10,
         sendDelayMs: parsed.data.sendDelayMs ?? 0,
         maxSendsPerMinute: parsed.data.maxSendsPerMinute ?? 0,
@@ -161,6 +161,9 @@ export async function update(req: AuthenticatedRequest, res: Response) {
     bulkSendEnabled?: boolean;
       passwordEnc?: string;
     } = { ...rest };
+    if (typeof updateData.fromName === 'string') {
+      updateData.fromName = cleanDisplayName(updateData.fromName) || null;
+    }
     if (password) {
       updateData.passwordEnc = encrypt(password);
     }

@@ -10,6 +10,7 @@ import { sendNewUserLicenseEmail, sendSystemEmail } from '../../services/notific
 import { env } from '../../config';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import { zodErrorMessage } from '../../utils/zod-error';
+import { cleanDisplayName } from '../../services/email-headers.service';
 
 const createLicenseSchema = z.object({
   expiresAt: z.string().transform((s) => new Date(s)),
@@ -599,7 +600,7 @@ export async function updateSystemSmtp(req: AuthenticatedRequest, res: Response)
       secure: data.secure ?? false,
       username: data.username,
       fromEmail: data.fromEmail,
-      fromName: data.fromName ?? null,
+      fromName: data.fromName ? cleanDisplayName(data.fromName) || null : null,
       isActive: data.isActive ?? true,
     };
 
