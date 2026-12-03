@@ -7,6 +7,7 @@ const router = Router();
 router.use(authMiddleware);
 
 router.post('/test-stream', smtpController.testStream);
+router.patch('/limit-mode', smtpController.updateLimitMode);
 router.get('/', smtpController.list);
 router.get('/:id', smtpController.getOne);
 router.post('/', smtpController.create);

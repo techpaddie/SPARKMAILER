@@ -347,6 +347,7 @@ export async function me(req: AuthenticatedRequest, res: Response) {
       licenseId: true,
       status: true,
       lastLoginAt: true,
+      smtpLimitMode: true,
       license: {
         select: {
           licenseKey: true,

@@ -270,6 +270,24 @@ async function bestEffortTxt(name: string) {
   }
 }
 
+const limitModeSchema = z.object({
+  mode: z.enum(['pause', 'rotate']),
+});
+
+export async function updateLimitMode(req: AuthenticatedRequest, res: Response) {
+  const parsed = limitModeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Choose pause or automatic rotation.' });
+    return;
+  }
+  const user = await prisma.user.update({
+    where: { id: req.user!.id },
+    data: { smtpLimitMode: parsed.data.mode },
+    select: { smtpLimitMode: true },
+  });
+  res.json(user);
+}
+
 export async function testStream(req: AuthenticatedRequest, res: Response) {
   const parsed = testStreamSchema.safeParse(req.body);
   if (!parsed.success) {

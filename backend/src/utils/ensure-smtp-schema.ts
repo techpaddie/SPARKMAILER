@@ -57,6 +57,9 @@ export async function ensureSmtpSchema(): Promise<void> {
   await prisma.$executeRawUnsafe(
     'ALTER TABLE "SmtpServer" ADD COLUMN IF NOT EXISTS "maxSendsPerCampaign" INTEGER NOT NULL DEFAULT 0'
   );
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "smtpLimitMode" TEXT NOT NULL DEFAULT 'pause'`
+  );
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS "CampaignSmtpSend" (
       "campaignId" TEXT NOT NULL,

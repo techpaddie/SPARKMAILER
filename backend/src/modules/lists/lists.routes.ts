@@ -16,6 +16,7 @@ router.post('/', listsController.create);
 router.patch('/:id', listsController.update);
 router.delete('/:id', listsController.remove);
 router.post('/:id/import', listsController.importEmails);
+router.post('/:id/purge', listsController.purgeRecycle);
 router.post('/:id/import/file', upload.single('file'), listsController.importFromFile);
 router.delete('/:id/contacts/:contactId', listsController.removeContact);
 

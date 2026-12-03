@@ -169,6 +169,59 @@ export async function partitionMailingEmails(userId: string, emails: string[]): 
   return { allowed, held };
 }
 
+/**
+ * Remove Recycle List addresses for good.
+ * Send rows that point at those contacts are removed first so the contact delete can succeed.
+ * Pass contactIds to delete a selection; omit it to delete every visible address.
+ */
+export async function purgeRecycleContacts(
+  userId: string,
+  listId: string,
+  contactIds?: string[]
+): Promise<number> {
+  const list = await prisma.list.findFirst({
+    where: { id: listId, userId, isRecycle: true },
+    select: { id: true },
+  });
+  if (!list) return -1;
+
+  const requested = contactIds ? [...new Set(contactIds)] : null;
+  let deleted = 0;
+
+  for (;;) {
+    const batch = await prisma.contact.findMany({
+      where: {
+        listId,
+        releasedAt: null,
+        ...(requested ? { id: { in: requested } } : {}),
+      },
+      select: { id: true },
+      take: 200,
+    });
+    if (batch.length === 0) break;
+    const ids = batch.map((contact) => contact.id);
+
+    await prisma.$transaction(async (tx) => {
+      const recipients = await tx.campaignRecipient.findMany({
+        where: { contactId: { in: ids } },
+        select: { id: true },
+      });
+      const recipientIds = recipients.map((recipient) => recipient.id);
+      if (recipientIds.length > 0) {
+        await tx.emailEvent.deleteMany({ where: { recipientId: { in: recipientIds } } });
+        await tx.campaignRecipient.deleteMany({ where: { id: { in: recipientIds } } });
+      }
+      await tx.contact.deleteMany({ where: { id: { in: ids } } });
+    });
+
+    deleted += ids.length;
+    if (requested && deleted >= requested.length) break;
+  }
+
+  await refreshContactCount(listId);
+  return deleted;
+}
+
 /** Take one address off the Recycle List so it can be mailed again. History is kept. */
 export async function releaseRecycleContact(userId: string, listId: string, contactId: string): Promise<boolean> {
   const contact = await prisma.contact.findFirst({

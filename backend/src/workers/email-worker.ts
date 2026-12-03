@@ -105,7 +105,7 @@ async function pickNextSmtpForJob(data: EmailJobData, exclude: Set<string>): Pro
 }
 
 async function processEmailJob(job: Job<EmailJobData>) {
-  const { campaignId, recipientId, email, subject, html, text, fromEmail, fromName, replyTo, userId, attachments } =
+  const { campaignId, recipientId, email, subject, html, text, fromEmail, replyTo, userId, attachments } =
     job.data;
 
   const campaign = await prisma.campaign.findUnique({
@@ -176,22 +176,9 @@ async function processEmailJob(job: Job<EmailJobData>) {
       }))
     : undefined;
 
-  const effectiveFromEmail = fromEmail;
-  const effectiveFromName = fromName ?? undefined;
-
   const plainSource = !text?.trim() && html.trim() && !looksLikeHtml(html) ? html : null;
   const htmlForSend = plainSource ? plainTextToEmailHtml(plainSource) : html;
   const textFallback = (text && text.trim()) || plainSource || htmlToPlainText(htmlForSend) || undefined;
-
-  const protective = buildProtectiveHeaders({
-    userId,
-    campaignId,
-    recipientId,
-    recipientEmail: email,
-    fromEmail: effectiveFromEmail,
-    fromName: effectiveFromName,
-    replyTo: replyTo || effectiveFromEmail,
-  });
 
   const tracked = applyNativeTracking(
     htmlForSend,
@@ -206,11 +193,23 @@ async function processEmailJob(job: Job<EmailJobData>) {
   const triedSmtpIds = new Set<string>();
   let smtpForFailure: SmtpConfig | null = null;
   let lastErr: unknown = new Error('No SMTP attempt made');
+  const owner = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { smtpLimitMode: true },
+  });
+  const rotateOnLimit = owner?.smtpLimitMode === 'rotate';
+  let sendAttempts = 0;
+  let blockedByLimit = false;
+  let limitSmtpId = '';
+  let limitDetail = '';
+  let attemptedMessageId: string | undefined;
 
-  for (let attempt = 0; attempt < MAX_SMTP_FAILOVERS; attempt++) {
+  while (sendAttempts < MAX_SMTP_FAILOVERS) {
     const smtp = await pickNextSmtpForJob(job.data, triedSmtpIds);
     if (!smtp) {
-      lastErr = new Error('No healthy SMTP server available for this campaign identity');
+      if (!blockedByLimit) {
+        lastErr = new Error('No healthy SMTP server available for this campaign identity');
+      }
       break;
     }
     triedSmtpIds.add(smtp.id);
@@ -219,14 +218,30 @@ async function processEmailJob(job: Job<EmailJobData>) {
     try {
       const reserved = await claimCampaignSmtpSend(campaignId, smtp.id, smtp.maxSendsPerCampaign);
       if (!reserved) {
-        await pauseCampaignForSendLimit(
-          campaignId,
-          `${smtp.fromEmail} reached its limit of ${smtp.maxSendsPerCampaign} emails for this campaign`,
-          smtp.id
-        );
-        return { skipped: true, paused: true };
+        blockedByLimit = true;
+        limitSmtpId = smtp.id;
+        limitDetail = `${smtp.fromEmail} reached its limit of ${smtp.maxSendsPerCampaign} emails for this campaign`;
+        if (!rotateOnLimit) {
+          await pauseCampaignForSendLimit(campaignId, limitDetail, smtp.id);
+          return { skipped: true, paused: true };
+        }
+        continue;
       }
 
+      const replyForServer =
+        replyTo && replyTo.trim().toLowerCase() !== fromEmail.trim().toLowerCase() ? replyTo : smtp.fromEmail;
+      const protective = buildProtectiveHeaders({
+        userId,
+        campaignId,
+        recipientId,
+        recipientEmail: email,
+        fromEmail: smtp.fromEmail,
+        fromName: smtp.fromName,
+        replyTo: replyForServer,
+      });
+      attemptedMessageId = protective.messageId;
+
+      sendAttempts += 1;
       await acquireSmtpMinuteSlot(smtp.id, smtp.maxSendsPerMinute);
 
       const transporter = acquirePooledSmtpTransport(smtp);
@@ -315,6 +330,17 @@ async function processEmailJob(job: Job<EmailJobData>) {
     }
   }
 
+  if (blockedByLimit && sendAttempts === 0) {
+    await pauseCampaignForSendLimit(
+      campaignId,
+      rotateOnLimit
+        ? 'Every SMTP server has reached its send limit for this campaign. Choose another server or abort.'
+        : limitDetail,
+      limitSmtpId
+    );
+    return { skipped: true, paused: true };
+  }
+
   const err = lastErr;
   const outcome = classifySmtpFailure(err);
   const maxAttempts = Math.max(1, Number(job.opts.attempts ?? 1));
@@ -355,7 +381,7 @@ async function processEmailJob(job: Job<EmailJobData>) {
       data: {
         status: hardBounce ? 'BOUNCED' : 'FAILED',
         error: detailMsg,
-        messageId: protective.messageId,
+        messageId: attemptedMessageId,
       },
     });
     await recycleContact(userId, job.data.contactId).catch((err) => {
@@ -372,7 +398,7 @@ async function processEmailJob(job: Job<EmailJobData>) {
         email,
         domain: emailDomain(email),
         eventType: hardBounce ? 'BOUNCED' : 'FAILED',
-        messageId: protective.messageId,
+        messageId: attemptedMessageId,
         metadata: {
           source: 'native',
           stage: 'smtp-reject',

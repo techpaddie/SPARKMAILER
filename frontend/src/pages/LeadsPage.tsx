@@ -103,6 +103,9 @@ export default function LeadsPage() {
   const [deleteListError, setDeleteListError] = useState('');
   const [listNotice, setListNotice] = useState('');
   const [deleteContactConfirm, setDeleteContactConfirm] = useState<{ listId: string; contact: Contact; recycle?: boolean } | null>(null);
+  const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
+  const [purgeConfirm, setPurgeConfirm] = useState<{ listId: string; all: boolean; contactIds: string[] } | null>(null);
+  const [purgeError, setPurgeError] = useState('');
 
   const { data: lists = [], isLoading: listsLoading, error: listsError } = useQuery(
     ['lists'],
@@ -187,6 +190,37 @@ export default function LeadsPage() {
       },
     }
   );
+  const purgeRecycle = useMutation(
+    async ({ listId, all, contactIds }: { listId: string; all: boolean; contactIds: string[] }) => {
+      if (all) {
+        const { data } = await api.post<{ deleted: number }>(`/lists/${listId}/purge`, { all: true });
+        return data.deleted;
+      }
+      let deleted = 0;
+      for (let index = 0; index < contactIds.length; index += 5000) {
+        const { data } = await api.post<{ deleted: number }>(`/lists/${listId}/purge`, {
+          contactIds: contactIds.slice(index, index + 5000),
+        });
+        deleted += data.deleted;
+      }
+      return deleted;
+    },
+    {
+      onSuccess: (deleted, { listId }) => {
+        queryClient.invalidateQueries(['lists']);
+        queryClient.invalidateQueries(['list', listId]);
+        queryClient.invalidateQueries(['campaigns']);
+        setSelectedContactIds([]);
+        setPurgeConfirm(null);
+        setPurgeError('');
+        setListNotice(deleted === 1 ? 'Deleted 1 address.' : `Deleted ${deleted.toLocaleString()} addresses.`);
+      },
+      onError: (err) => {
+        setPurgeError(parseApiError(err as Parameters<typeof parseApiError>[0]));
+      },
+    }
+  );
+
   const deleteContact = useMutation(
     ({ listId, contactId }: { listId: string; contactId: string }) =>
       api.delete(`/lists/${listId}/contacts/${contactId}`),
@@ -271,6 +305,9 @@ export default function LeadsPage() {
     setImportNotice('');
     setImportFileError('');
     setImportFileNotice('');
+    setSelectedContactIds([]);
+    setPurgeConfirm(null);
+    setPurgeError('');
   }, [selectedListId]);
 
   useEffect(() => {
@@ -288,6 +325,19 @@ export default function LeadsPage() {
 
   const displayContacts = filteredContacts.slice(0, 100);
   const totalContacts = selectedList?.contacts?.length ?? 0;
+  const selectedContactSet = useMemo(() => new Set(selectedContactIds), [selectedContactIds]);
+  const allRecycleSelected = totalContacts > 0 && selectedList?.contacts?.every((contact) => selectedContactSet.has(contact.id)) === true;
+
+  const toggleRecycleContact = (contactId: string) => {
+    setSelectedContactIds((current) =>
+      current.includes(contactId) ? current.filter((id) => id !== contactId) : [...current, contactId]
+    );
+  };
+
+  const toggleAllRecycleContacts = () => {
+    const ids = selectedList?.contacts?.map((contact) => contact.id) ?? [];
+    setSelectedContactIds(allRecycleSelected ? [] : ids);
+  };
   const importLoading = importEmails.isLoading;
 
   return (
@@ -407,7 +457,7 @@ export default function LeadsPage() {
                   <div className="bg-surface-800/50 border border-amber-500/20 rounded-xl p-6">
                     <h2 className="text-lg font-semibold text-neutral-200 mb-2">Recycle List</h2>
                     <p className="text-neutral-400 text-sm">
-                      Addresses move here after they are sent or permanently fail. Remove an address to take it off this list and allow it to be mailed again.
+                      Addresses move here after they are sent or permanently fail. Remove one address to mail it again, or select addresses and permanently delete them.
                     </p>
                   </div>
                 ) : (
@@ -470,6 +520,34 @@ export default function LeadsPage() {
                         />
                       </div>
                     )}
+                    {selectedList?.isRecycle && totalContacts > 0 && (
+                      <div className="ml-auto flex items-center gap-3">
+                        <label className="flex items-center gap-2 text-sm text-neutral-300">
+                          <input
+                            type="checkbox"
+                            checked={allRecycleSelected}
+                            onChange={toggleAllRecycleContacts}
+                            className="accent-amber-400"
+                          />
+                          Select all
+                        </label>
+                        <button
+                          type="button"
+                          disabled={selectedContactIds.length === 0 || purgeRecycle.isLoading}
+                          onClick={() => {
+                            setPurgeError('');
+                            setPurgeConfirm({
+                              listId: selectedListId!,
+                              all: allRecycleSelected,
+                              contactIds: selectedContactIds,
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded text-sm bg-red-600 hover:bg-red-500 text-white disabled:opacity-40"
+                        >
+                          {allRecycleSelected ? 'Delete all' : 'Delete selected'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                   {listLoading && <div className="p-8 text-center text-neutral-500">Loading...</div>}
                   {!listLoading && totalContacts === 0 && (
@@ -488,7 +566,18 @@ export default function LeadsPage() {
                             key={c.id}
                             className="px-6 py-2 border-b border-white/[0.06] flex items-center justify-between gap-2 group text-neutral-300 text-sm"
                           >
-                            <span>{c.email}</span>
+                            <span className="flex items-center gap-3 min-w-0">
+                              {selectedList?.isRecycle && (
+                                <input
+                                  type="checkbox"
+                                  checked={selectedContactSet.has(c.id)}
+                                  onChange={() => toggleRecycleContact(c.id)}
+                                  aria-label={`Select ${c.email}`}
+                                  className="accent-amber-400 shrink-0"
+                                />
+                              )}
+                              <span className="truncate">{c.email}</span>
+                            </span>
                             <button
                               type="button"
                               onClick={() => setDeleteContactConfirm({ listId: selectedListId!, contact: c, recycle: Boolean(selectedList?.isRecycle) })}
@@ -501,7 +590,7 @@ export default function LeadsPage() {
                         ))}
                         {filteredContacts.length > 100 && (
                           <li className="px-6 py-2 text-neutral-500 text-sm">
-                            … and {filteredContacts.length - 100} more
+                            … and {filteredContacts.length - 100} more{selectedList?.isRecycle ? '. Select all includes every address on this list.' : ''}
                           </li>
                         )}
                       </ul>
@@ -583,6 +672,35 @@ export default function LeadsPage() {
                 className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded text-sm font-medium disabled:opacity-50 transition-colors"
               >
                 {deleteList.isLoading ? 'Deleting…' : 'Delete list'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {purgeConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => { if (!purgeRecycle.isLoading) setPurgeConfirm(null); }}>
+          <div className="tactical-card rounded-lg w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-heading text-lg font-semibold text-neutral-100 mb-2 tracking-tight">
+              {purgeConfirm.all ? 'Permanently delete all addresses?' : `Permanently delete ${purgeConfirm.contactIds.length.toLocaleString()} addresses?`}
+            </h3>
+            <p className="text-neutral-400 text-sm mb-4">
+              {purgeConfirm.all
+                ? `All ${totalContacts.toLocaleString()} addresses on the Recycle List will be deleted, including their send records. This cannot be undone.`
+                : 'The selected addresses will be deleted from the Recycle List, including their send records. This cannot be undone.'}
+            </p>
+            {purgeError ? <p className="text-red-400 text-sm mb-3 font-medium">{purgeError}</p> : null}
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setPurgeConfirm(null)} disabled={purgeRecycle.isLoading} className="tactical-btn-ghost rounded text-sm disabled:opacity-50">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => purgeRecycle.mutate(purgeConfirm)}
+                disabled={purgeRecycle.isLoading}
+                className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded text-sm font-medium disabled:opacity-50 transition-colors"
+              >
+                {purgeRecycle.isLoading ? 'Deleting…' : 'Delete permanently'}
               </button>
             </div>
           </div>

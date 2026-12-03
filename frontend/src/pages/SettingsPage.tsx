@@ -186,6 +186,64 @@ function smtpStatusBadge(server: SmtpServerItem) {
   };
 }
 
+function SmtpLimitModeCard() {
+  const queryClient = useQueryClient();
+  const { data: me } = useQuery(['me'], () => api.get('/auth/me').then((r) => r.data), { retry: 1 });
+  const mode = me?.smtpLimitMode === 'rotate' ? 'rotate' : 'pause';
+  const save = useMutation(
+    (next: 'pause' | 'rotate') => api.patch<{ smtpLimitMode: string }>('/smtp-servers/limit-mode', { mode: next }),
+    {
+      onSuccess: (response) => {
+        queryClient.setQueryData(['me'], (current: { smtpLimitMode?: string } | undefined) =>
+          current ? { ...current, smtpLimitMode: response.data.smtpLimitMode } : current
+        );
+      },
+    }
+  );
+
+  return (
+    <div className="rounded-xl bg-surface-700/40 border border-white/[0.06] p-5">
+      <h3 className="font-semibold text-neutral-100 mb-1">When an SMTP send limit is reached</h3>
+      <p className="text-sm text-neutral-500 mb-4">
+        Each server still stops at its own per-campaign cap, and the per-minute cap is unchanged. This choice only decides what happens after a server is full.
+      </p>
+      <div className="space-y-3">
+        <label className="flex items-start gap-3 text-sm text-neutral-200">
+          <input
+            type="radio"
+            name="smtp-limit-mode"
+            className="mt-1 accent-primary-400"
+            checked={mode === 'pause'}
+            disabled={save.isLoading}
+            onChange={() => save.mutate('pause')}
+          />
+          <span>
+            <span className="font-medium text-neutral-100">Pause and ask</span>
+            <span className="block text-neutral-500">Sending stops so you can pick another healthy SMTP server or abort the campaign.</span>
+          </span>
+        </label>
+        <label className="flex items-start gap-3 text-sm text-neutral-200">
+          <input
+            type="radio"
+            name="smtp-limit-mode"
+            className="mt-1 accent-primary-400"
+            checked={mode === 'rotate'}
+            disabled={save.isLoading}
+            onChange={() => save.mutate('rotate')}
+          />
+          <span>
+            <span className="font-medium text-neutral-100">Automatic rotation</span>
+            <span className="block text-neutral-500">The next configured SMTP account sends the remaining mail. If every server is at its cap, the campaign pauses for you to choose.</span>
+          </span>
+        </label>
+      </div>
+      {save.isError ? (
+        <p className="mt-3 text-sm text-red-400">{apiErrorMessage(save.error, 'Could not save this choice')}</p>
+      ) : null}
+    </div>
+  );
+}
+
 type SettingsTab = 'account' | 'smtp' | 'delivery' | 'deliverability' | 'integrations';
 
 const TABS: { id: SettingsTab; label: string; icon: string }[] = [
@@ -719,6 +777,8 @@ export default function SettingsPage() {
             </p>
 
             <div className="space-y-6">
+              <SmtpLimitModeCard />
+
               {/* SMTP Rotation */}
               <div className="rounded-xl bg-surface-700/40 border border-white/[0.06] p-5">
                 <div className="flex items-start gap-4">
@@ -740,7 +800,7 @@ export default function SettingsPage() {
                   <div className="p-5 border-b border-white/[0.06]">
                     <h3 className="font-semibold text-neutral-100 mb-1">Active SMTPs — pacing & throttling</h3>
                     <p className="text-sm text-neutral-500">
-                      <strong className="text-neutral-400">Delay after send</strong> adds extra wait time after each successful message on that SMTP. <strong className="text-neutral-400">Max sends/min</strong> caps volume per calendar minute per server. <strong className="text-neutral-400">Per campaign</strong> pauses that campaign when the server has accepted that many messages, so you can switch SMTP servers or stop. Use <strong className="text-neutral-400">0</strong> for no limit.
+                      <strong className="text-neutral-400">Delay after send</strong> adds extra wait time after each successful message on that SMTP. <strong className="text-neutral-400">Max sends/min</strong> caps volume per calendar minute per server. <strong className="text-neutral-400">Per campaign</strong> is that server’s cap for accepted messages. Use <strong className="text-neutral-400">0</strong> for no limit. The choice above decides whether a full server pauses the campaign or the next server continues.
                     </p>
                   </div>
                   <ScrollableListRegion ariaLabel="SMTP delivery pacing settings" className="px-2 pb-2">

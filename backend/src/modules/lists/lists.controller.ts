@@ -5,7 +5,7 @@ import { prisma } from '../../utils/prisma';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import { parseImportEmailCandidates } from '../../utils/email-import-validation';
 import { zodErrorMessage } from '../../utils/zod-error';
-import { partitionMailingEmails, releaseRecycleContact } from '../../services/recycle-list';
+import { partitionMailingEmails, purgeRecycleContacts, releaseRecycleContact } from '../../services/recycle-list';
 
 const createListSchema = z.object({
   name: z.string().min(1),
@@ -14,6 +14,11 @@ const createListSchema = z.object({
 
 const importEmailsSchema = z.object({
   emails: z.array(z.string()).min(1).max(100_000),
+});
+
+const purgeRecycleSchema = z.object({
+  all: z.boolean().optional(),
+  contactIds: z.array(z.string().uuid()).max(5_000).optional(),
 });
 
 export async function list(req: AuthenticatedRequest, res: Response) {
@@ -206,6 +211,34 @@ export async function importFromFile(req: AuthenticatedRequest, res: Response) {
     skippedRecycled: held,
     invalidSamples,
   });
+}
+
+export async function purgeRecycle(req: AuthenticatedRequest, res: Response) {
+  const parsed = purgeRecycleSchema.safeParse(req.body ?? {});
+  if (!parsed.success || (parsed.data.all !== true && !parsed.data.contactIds?.length)) {
+    res.status(400).json({ error: 'Choose the addresses to delete.' });
+    return;
+  }
+  const { id } = req.params;
+  const listRecord = await prisma.list.findFirst({
+    where: { id, userId: req.user!.id },
+  });
+  if (!listRecord) {
+    res.status(404).json({ error: 'List not found' });
+    return;
+  }
+  if (!listRecord.isRecycle) {
+    res.status(400).json({ error: 'Only Recycle List addresses can be permanently deleted here.' });
+    return;
+  }
+
+  const deleted = await purgeRecycleContacts(
+    req.user!.id,
+    id,
+    parsed.data.all === true ? undefined : parsed.data.contactIds
+  );
+  const total = await prisma.contact.count({ where: { listId: id, releasedAt: null } });
+  res.json({ success: true, deleted, total });
 }
 
 export async function removeContact(req: AuthenticatedRequest, res: Response) {

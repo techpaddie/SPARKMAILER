@@ -28,6 +28,8 @@ model User {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   lastLoginAt     DateTime?
+  /// pause: stop at a per-server campaign cap and ask. rotate: try the next SMTP account.
+  smtpLimitMode   String    @default("pause")
 
   campaigns       Campaign[]
   lists           List[]
