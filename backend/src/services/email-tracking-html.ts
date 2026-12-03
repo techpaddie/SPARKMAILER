@@ -81,7 +81,7 @@ export function applyNativeTracking(
 
   let trackedHtml = rewritten;
   if (!trackedHtml.includes(links.unsubscribeUrl)) {
-    const footer = `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e5e5e5;font-size:12px;line-height:1.5;color:#737373;font-family:sans-serif"><a href="${escapeHtml(links.unsubscribeUrl)}" style="color:#525252">Unsubscribe</a> &nbsp;·&nbsp; <a href="${escapeHtml(links.complaintUrl)}" style="color:#525252">Report spam</a></div>`;
+    const footer = `<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e5e5e5;font-size:12px;line-height:1.5;color:#737373;font-family:sans-serif"><a href="${escapeHtml(links.unsubscribeUrl)}" style="color:#525252">Unsubscribe</a> &nbsp;·&nbsp; <a href="${escapeHtml(links.complaintUrl)}" style="color:#525252">Report abuse</a></div>`;
     if (/<\/body>/i.test(trackedHtml)) {
       trackedHtml = trackedHtml.replace(/<\/body>/i, `${footer}</body>`);
     } else {
@@ -89,14 +89,14 @@ export function applyNativeTracking(
     }
   }
 
-  const pixel = `<img src="${escapeHtml(links.openPixelUrl)}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;overflow:hidden" />`;
-  if (/<body[^>]*>/i.test(trackedHtml)) {
-    trackedHtml = trackedHtml.replace(/<body[^>]*>/i, (open) => `${open}${pixel}`);
+  const pixel = `<img src="${escapeHtml(links.openPixelUrl)}" width="1" height="1" alt="" border="0" style="display:block;width:1px;height:1px;border:0" />`;
+  if (/<\/body>/i.test(trackedHtml)) {
+    trackedHtml = trackedHtml.replace(/<\/body>/i, `${pixel}</body>`);
   } else {
-    trackedHtml = pixel + trackedHtml;
+    trackedHtml += pixel;
   }
 
-  const lines = [`Unsubscribe: ${links.unsubscribeUrl}`, `Report spam: ${links.complaintUrl}`];
+  const lines = [`Unsubscribe: ${links.unsubscribeUrl}`, `Report abuse: ${links.complaintUrl}`];
   const nextText = text?.includes(links.unsubscribeUrl) ? text : [text?.trim(), ...lines].filter(Boolean).join('\n\n');
 
   return { html: trackedHtml, text: nextText || undefined };

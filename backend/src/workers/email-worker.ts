@@ -7,7 +7,7 @@ import { acquireSmtpMinuteSlot } from '../services/smtp-send-throttle.service';
 import type { EmailJobData } from '../queue/email.queue';
 import { QUEUE_NAMES } from '../config/constants';
 import { licenseService } from '../services/license.service';
-import { buildProtectiveHeaders } from '../services/email-headers.service';
+import { buildProtectiveHeaders, sanitizeMailSubject } from '../services/email-headers.service';
 import {
   acquirePooledSmtpTransport,
   invalidatePooledSmtpTransport,
@@ -237,12 +237,13 @@ async function processEmailJob(job: Job<EmailJobData>) {
         info = await transporter.sendMail({
           from: protective.from,
           to: email,
-          subject,
+          subject: sanitizeMailSubject(subject),
           html: tracked.html,
           text: tracked.text,
           replyTo: protective.replyTo,
           attachments: mailAttachments,
           messageId: protective.messageId,
+          date: protective.date,
           headers: protective.headers,
         });
       } catch (sendErr) {

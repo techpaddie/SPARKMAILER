@@ -1,9 +1,10 @@
 import { Router } from 'express';
-import { complaintGet, unsubscribeGet, unsubscribeOneClickPost } from './unsubscribe.controller';
+import { complaintGet, complaintPost, unsubscribeGet, unsubscribeOneClickPost } from './unsubscribe.controller';
 
 const router = Router();
 
 router.get('/complaint', complaintGet);
+router.post('/complaint', complaintPost);
 router.get('/', unsubscribeGet);
 router.post('/', unsubscribeOneClickPost);
 

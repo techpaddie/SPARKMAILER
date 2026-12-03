@@ -77,22 +77,54 @@ async function applySuppression(
   }
 }
 
+function confirmForm(label: string, d: string, s: string) {
+  return `<form method="post" action=""><input type="hidden" name="d" value="${escapeHtml(d)}"/><input type="hidden" name="s" value="${escapeHtml(s)}"/><input type="hidden" name="confirm" value="1"/><button type="submit" style="margin-top:16px;background:#e5e5e5;color:#111;border:0;border-radius:8px;padding:10px 16px;font:inherit;cursor:pointer">${label}</button></form>`;
+}
+
 export async function unsubscribeGet(req: Request, res: Response) {
-  const resolved = await resolveRecipient(String(req.query.d || ''), String(req.query.s || ''));
+  const d = String(req.query.d || '');
+  const s = String(req.query.s || '');
+  const resolved = await resolveRecipient(d, s);
   if (!resolved) {
     res.status(400).type('html').send(htmlPage('Invalid unsubscribe link', 'This link is invalid or has been modified.'));
     return;
   }
 
-  await applySuppression(resolved.userId, resolved.email, 'unsubscribe', resolved.campaignId, resolved.recipientId, 'list-unsubscribe');
   res
     .status(200)
     .type('html')
-    .send(htmlPage('You are unsubscribed', `We’ve removed <strong>${escapeHtml(resolved.email)}</strong> from this sender’s mailing list.`));
+    .send(
+      htmlPage(
+        'Confirm unsubscribe',
+        `<p>Stop mail from this sender to <strong>${escapeHtml(resolved.email)}</strong>?</p>${confirmForm('Unsubscribe', d, s)}`
+      )
+    );
 }
 
 export async function complaintGet(req: Request, res: Response) {
-  const resolved = await resolveRecipient(String(req.query.d || ''), String(req.query.s || ''));
+  const d = String(req.query.d || '');
+  const s = String(req.query.s || '');
+  const resolved = await resolveRecipient(d, s);
+  if (!resolved) {
+    res.status(400).type('html').send(htmlPage('Invalid report link', 'This link is invalid or has been modified.'));
+    return;
+  }
+
+  res
+    .status(200)
+    .type('html')
+    .send(
+      htmlPage(
+        'Report this email',
+        `<p>Stop mail from this sender to <strong>${escapeHtml(resolved.email)}</strong> and record a complaint?</p>${confirmForm('Report and unsubscribe', d, s)}`
+      )
+    );
+}
+
+export async function complaintPost(req: Request, res: Response) {
+  const d = String(req.query.d || req.body?.d || '');
+  const s = String(req.query.s || req.body?.s || '');
+  const resolved = await resolveRecipient(d, s);
   if (!resolved) {
     res.status(400).type('html').send(htmlPage('Invalid report link', 'This link is invalid or has been modified.'));
     return;
@@ -102,7 +134,7 @@ export async function complaintGet(req: Request, res: Response) {
   res
     .status(200)
     .type('html')
-    .send(htmlPage('Report recorded', `We’ve recorded a spam complaint for <strong>${escapeHtml(resolved.email)}</strong> and will not email that address again.`));
+    .send(htmlPage('Report recorded', `We’ve recorded a complaint for <strong>${escapeHtml(resolved.email)}</strong> and will not email that address again.`));
 }
 
 // RFC 8058: List-Unsubscribe-Post: List-Unsubscribe=One-Click triggers a POST.
@@ -136,7 +168,14 @@ export async function unsubscribeOneClickPost(req: Request, res: Response) {
     return;
   }
 
-  await applySuppression(payload.u, email, 'unsubscribe', campaignId, recipientId, 'one-click');
-  res.status(200).send('OK');
+  await applySuppression(payload.u, email, 'unsubscribe', campaignId, recipientId, req.body?.confirm === '1' ? 'list-unsubscribe' : 'one-click');
+  if (req.body?.confirm === '1') {
+    res
+      .status(200)
+      .type('html')
+      .send(htmlPage('You are unsubscribed', `We’ve removed <strong>${escapeHtml(email)}</strong> from this sender’s mailing list.`));
+    return;
+  }
+  res.status(200).type('text/plain').send('OK');
 }
 

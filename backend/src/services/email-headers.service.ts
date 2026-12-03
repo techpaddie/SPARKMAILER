@@ -26,6 +26,47 @@ function safeHeaderValue(v: string): string {
   return v.replace(/[\r\n\0]+/g, ' ').trim();
 }
 
+function bareAddress(value: string): string {
+  const cleaned = safeHeaderValue(value);
+  const wrapped = cleaned.match(/<([^>]+)>/);
+  return (wrapped?.[1] ?? cleaned).trim();
+}
+
+/** Display names are passed as a structured address so the mailer can encode them. */
+export function mailboxFrom(address: string, name?: string | null): string | { name: string; address: string } {
+  const bare = bareAddress(address);
+  const display = name ? safeHeaderValue(name) : '';
+  if (!display) return bare;
+  return { name: display, address: bare };
+}
+
+export function mailboxAddressOf(from: string | { name: string; address: string }): string {
+  return typeof from === 'string' ? from : from.address;
+}
+
+function singleReplyAddress(value: string | null | undefined, fallback: string): string {
+  const candidate = bareAddress(value || '');
+  if (candidate.includes('@') && !/[\s,;]/.test(candidate)) return candidate;
+  return fallback;
+}
+
+/** Strip control characters so a subject cannot inject extra headers. */
+export function sanitizeMailSubject(subject: string): string {
+  return safeHeaderValue(subject).replace(/\s+/g, ' ').slice(0, 998);
+}
+
+function feedbackField(value: string): string {
+  return value.replace(/[:\s]+/g, '-').slice(0, 64);
+}
+
+/** Transactional mail: not a list, so it must not carry bulk-list markers. */
+export function transactionalHeaders(): Record<string, string> {
+  return {
+    'Auto-Submitted': 'auto-generated',
+    'X-Auto-Response-Suppress': 'All',
+  };
+}
+
 function emailDomain(addr: string): string {
   const at = addr.lastIndexOf('@');
   return at >= 0 ? addr.slice(at + 1).trim().toLowerCase() : 'localhost';
@@ -91,17 +132,20 @@ export type ProtectiveHeadersInput = {
 };
 
 export type ProtectiveHeadersOutput = {
-  from: string;
+  from: string | { name: string; address: string };
   replyTo: string;
   messageId: string;
+  date: Date;
   headers: Record<string, string>;
   unsubscribeUrl: string;
 };
 
 export function buildProtectiveHeaders(input: ProtectiveHeadersInput): ProtectiveHeadersOutput {
-  const fromDomain = emailDomain(input.fromEmail);
+  const from = mailboxFrom(input.fromEmail, input.fromName);
+  const fromDomain = emailDomain(mailboxAddressOf(from));
   const messageId = `<${crypto.randomUUID()}@${fromDomain}>`;
-  const replyTo = safeHeaderValue((input.replyTo || input.fromEmail).trim());
+  const replyTo = singleReplyAddress(input.replyTo, mailboxAddressOf(from));
+  const date = new Date();
 
   const unsubscribeUrl = buildUnsubscribeUrl({
     u: input.userId,
@@ -110,38 +154,32 @@ export function buildProtectiveHeaders(input: ProtectiveHeadersInput): Protectiv
     r: input.recipientId,
   });
 
-  const listId = input.campaignId
-    ? `campaign-${input.campaignId.slice(0, 8)}.${fromDomain}`
-    : `sparkmailer.${fromDomain}`;
-
-  const feedbackId = [
-    input.campaignId ? `c:${input.campaignId}` : null,
-    input.recipientId ? `r:${input.recipientId}` : null,
-    `u:${input.userId}`,
-  ]
-    .filter(Boolean)
-    .join(':');
-
+  // Message-ID, Date, and MIME-Version are set by the mailer from the dedicated
+  // fields. Repeating them here produces duplicate headers, which filters treat as malformed.
   const headers: Record<string, string> = {
-    'Message-ID': messageId,
-    Date: new Date().toUTCString(),
-    'MIME-Version': '1.0',
     'X-Auto-Response-Suppress': 'All',
-    Precedence: 'bulk',
-    'List-ID': safeHeaderValue(`<${listId}>`),
-    'Feedback-ID': safeHeaderValue(feedbackId),
-    'List-Unsubscribe': `<${unsubscribeUrl}>`,
-    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
   };
 
-  const from = input.fromName
-    ? `"${safeHeaderValue(input.fromName)}" <${safeHeaderValue(input.fromEmail)}>`
-    : safeHeaderValue(input.fromEmail);
+  if (input.campaignId) {
+    const listDomain = fromDomain.replace(/[^a-z0-9.-]/g, '') || 'localhost';
+    headers['List-ID'] = `<mail.${listDomain}>`;
+    // Gmail aggregates on colon-separated fields. The last field is the stable sender id.
+    headers['Feedback-ID'] = [
+      feedbackField(input.campaignId),
+      feedbackField(input.userId),
+      'campaign',
+      feedbackField(fromDomain),
+    ].join(':');
+    // HTTPS only. A mailto target is omitted because this app does not receive mail.
+    headers['List-Unsubscribe'] = `<${unsubscribeUrl}>`;
+    headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+  }
 
   return {
     from,
     replyTo,
     messageId,
+    date,
     headers,
     unsubscribeUrl,
   };

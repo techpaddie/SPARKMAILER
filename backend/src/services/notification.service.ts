@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../utils/prisma';
 import { decrypt } from '../utils/crypto';
 import { env } from '../config';
+import { mailboxAddressOf, mailboxFrom, sanitizeMailSubject, transactionalHeaders } from './email-headers.service';
 
 async function getActiveSystemSmtpConfig(): Promise<
   | { ok: true; config: NonNullable<Awaited<ReturnType<typeof prisma.systemSmtpConfig.findFirst>>> }
@@ -156,17 +157,18 @@ export async function sendNewUserLicenseEmail(params: NewUserLicenseEmailParams)
     tls: { minVersion: 'TLSv1.2' as const },
   });
 
-  const from = config.fromName
-    ? `"${config.fromName}" <${config.fromEmail}>`
-    : config.fromEmail;
+  const from = mailboxFrom(config.fromEmail, config.fromName);
 
   try {
     await transporter.sendMail({
       from,
       to: params.toEmail,
-      subject: 'Your SparkMailer License – Activate Your Account',
+      subject: sanitizeMailSubject('Your SparkMailer License – Activate Your Account'),
       html: buildLicenseEmailHtml(params),
       text: buildLicenseEmailText(params),
+      replyTo: mailboxAddressOf(from),
+      date: new Date(),
+      headers: transactionalHeaders(),
     });
     return { sent: true };
   } catch (err) {
@@ -218,9 +220,7 @@ export async function sendSystemEmail(params: SendSystemEmailParams): Promise<{ 
     tls: { minVersion: 'TLSv1.2' as const },
   });
 
-  const from = config.fromName
-    ? `"${config.fromName}" <${config.fromEmail}>`
-    : config.fromEmail;
+  const from = mailboxFrom(config.fromEmail, config.fromName);
 
   const mailAttachments = params.attachments?.length
     ? params.attachments.map((a) => ({
@@ -234,9 +234,12 @@ export async function sendSystemEmail(params: SendSystemEmailParams): Promise<{ 
     await transporter.sendMail({
       from,
       to: params.toEmail,
-      subject: params.subject,
+      subject: sanitizeMailSubject(params.subject),
       html: params.html || undefined,
       text: params.text || undefined,
+      replyTo: mailboxAddressOf(from),
+      date: new Date(),
+      headers: transactionalHeaders(),
       attachments: mailAttachments,
     });
     return { sent: true };

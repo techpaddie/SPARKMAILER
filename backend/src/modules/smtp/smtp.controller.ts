@@ -7,7 +7,7 @@ import { zodErrorMessage } from '../../utils/zod-error';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import nodemailer from 'nodemailer';
 import { resolveTxt } from 'dns/promises';
-import { buildProtectiveHeaders } from '../../services/email-headers.service';
+import { buildProtectiveHeaders, sanitizeMailSubject } from '../../services/email-headers.service';
 import { smtpRotationService } from '../../services/smtp-rotation.service';
 import { resumeSmtpPausedCampaigns } from '../../services/campaign-send';
 import { extractNodemailerSmtpMeta } from '../../utils/nodemailer-error-meta';
@@ -343,10 +343,12 @@ export async function testStream(req: AuthenticatedRequest, res: Response) {
     const info = await transporter.sendMail({
       from: protective.from,
       to: toEmail,
-      subject,
+      subject: sanitizeMailSubject(subject),
       text: 'This is a test email from SparkMailer to verify your SMTP configuration.',
       html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif"><h2 style="margin:0 0 8px">SMTP Test Email</h2><p style="margin:0 0 10px;color:#444">Your SMTP configuration is working.</p><p style="margin:0;color:#666;font-size:12px">Sent by SparkMailer at ${new Date().toISOString()}</p></div>`,
+      replyTo: protective.replyTo,
       messageId: protective.messageId,
+      date: protective.date,
       headers: protective.headers,
     });
 
