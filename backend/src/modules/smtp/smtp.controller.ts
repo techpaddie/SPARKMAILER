@@ -221,6 +221,22 @@ export async function remove(req: AuthenticatedRequest, res: Response) {
   res.json({ success: true });
 }
 
+export async function deactivate(req: AuthenticatedRequest, res: Response) {
+  const { id } = req.params;
+  const existing = await prisma.smtpServer.findFirst({
+    where: { id, userId: req.user!.id },
+  });
+  if (!existing) {
+    res.status(404).json({ error: 'SMTP server not found' });
+    return;
+  }
+  const server = await prisma.smtpServer.update({
+    where: { id },
+    data: { isActive: false, lastHealthAt: new Date() },
+  });
+  res.json(toPublic(server));
+}
+
 export async function reactivate(req: AuthenticatedRequest, res: Response) {
   const { id } = req.params;
   const existing = await prisma.smtpServer.findFirst({

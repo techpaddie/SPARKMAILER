@@ -73,6 +73,11 @@ export function classifySmtpFailure(err: unknown): SmtpFailureOutcome {
   return { kind: 'failure', responseCode: code, message, retry: network };
 }
 
+/** The SMTP host itself failed. A recipient bounce is not a server failure. */
+export function isSmtpServerUnavailable(err: unknown): boolean {
+  return classifySmtpFailure(err).kind === 'failure';
+}
+
 /** Login was rejected. A timeout or a rate limit is not an authentication failure. */
 export function isSmtpAuthenticationFailure(err: unknown): boolean {
   const meta = extractNodemailerSmtpMeta(err);
@@ -86,8 +91,7 @@ export function isSmtpAuthenticationFailure(err: unknown): boolean {
 }
 
 /**
- * The account hit a configured sending quota. Temporary rate limits stay retryable
- * and must not pause the campaign or turn the server off.
+ * The account hit a sending quota. The worker turns that server off and rotates or asks.
  */
 export function isSmtpAccountSendLimit(err: unknown): boolean {
   const meta = extractNodemailerSmtpMeta(err);

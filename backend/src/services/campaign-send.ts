@@ -123,18 +123,16 @@ export async function dispatchCampaignSend(input: {
     await clearProviderExhaustedSends(campaign.id);
   }
 
-  const active = await smtpRotationService.getActiveBulkServers(input.userId);
-  if (active.length === 0) {
+  const pool = await smtpRotationService.getBulkRotationPool(input.userId);
+  if (pool.length === 0) {
     throw new CampaignSendError(
-      'No SMTP servers are available for campaign sending. Turn on an SMTP server and enable “Use in campaigns”.',
+      'No active SMTP servers are available for campaign sending. Activate a server and enable “Use in campaigns”.',
       400
     );
   }
-  const healthy = active.filter((server) => server.healthScore >= 30);
-  const pool = healthy.length > 0 ? healthy : active;
-  const chosen = input.smtpServerId ? active.find((server) => server.id === input.smtpServerId) : undefined;
+  const chosen = input.smtpServerId ? pool.find((server) => server.id === input.smtpServerId) : undefined;
   if (input.smtpServerId && !chosen) {
-    throw new CampaignSendError('That SMTP server is not available. It must be active and enabled for campaigns.', 400);
+    throw new CampaignSendError('That SMTP server is not available. Activate it and enable “Use in campaigns”.', 400);
   }
   if (chosen) {
     const used = await prisma.$queryRaw<{ sentCount: number }[]>`

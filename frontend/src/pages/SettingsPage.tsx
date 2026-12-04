@@ -25,17 +25,31 @@ type SmtpServerItem = {
   maxSendsPerCampaign?: number;
 };
 
+function smtpIsEligible(server: { isActive: boolean; healthScore: number; bulkSendEnabled?: boolean }) {
+  return server.isActive && server.bulkSendEnabled !== false && server.healthScore >= 30;
+}
+
+function smtpCanDeactivate(server: { isActive: boolean; healthScore: number }) {
+  return server.isActive && server.healthScore >= 30;
+}
+
 function SmtpDeliveryControlsRow({
   server,
   statusBadge,
   onSave,
+  onActivate,
+  onDeactivate,
   isSaving,
+  statusBusy,
   saveError,
 }: {
   server: SmtpServerItem;
   statusBadge: ReturnType<typeof smtpStatusBadge>;
   onSave: (data: { weight: number; sendDelayMs: number; maxSendsPerMinute: number; maxSendsPerCampaign: number }) => void;
+  onActivate: () => void;
+  onDeactivate: () => void;
   isSaving: boolean;
+  statusBusy: boolean;
   saveError: string | null;
 }) {
   const [weight, setWeight] = useState(String(server.weight ?? 10));
@@ -89,7 +103,7 @@ function SmtpDeliveryControlsRow({
     <tr className="border-b border-white/[0.06] hover:bg-white/[0.02]">
       <td className="py-3 px-3 align-top min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <span className={`inline-flex w-2 h-2 rounded-full shrink-0 ${server.isActive && server.healthScore >= 30 ? 'bg-emerald-400' : 'bg-neutral-500'}`} />
+          <span className={`inline-flex w-2 h-2 rounded-full shrink-0 ${smtpIsEligible(server) ? 'bg-emerald-400' : 'bg-red-400'}`} />
           <span className="font-medium text-neutral-100 truncate">{server.name}</span>
           <span className={`text-xs px-2 py-0.5 rounded-full shrink-0 ${statusBadge.className}`}>{statusBadge.label}</span>
         </div>
@@ -140,49 +154,55 @@ function SmtpDeliveryControlsRow({
           value={maxSendsPerCampaign}
           onChange={(e) => setMaxSendsPerCampaign(e.target.value)}
           className="tactical-input py-1.5 text-sm w-full min-w-[4rem] max-w-[7rem]"
-          title="Accepted emails per campaign on this server. 0 = no limit. Sending pauses when the limit is reached."
+          title="Accepted emails per campaign on this server. 0 = no limit. At the cap this server is turned off and the campaign rotates or asks you to pick another."
         />
       </td>
       <td className="py-3 px-2 align-top">
-        <button
-          type="button"
-          disabled={!dirty || isSaving}
-          onClick={trySave}
-          className="tactical-btn-primary rounded text-xs px-3 py-1.5 disabled:opacity-40 whitespace-nowrap"
-        >
-          {isSaving ? 'Saving…' : 'Save'}
-        </button>
-        {err ? <p className="text-xs text-red-400 mt-1.5 max-w-[10rem] leading-snug">{err}</p> : null}
+        <div className="flex flex-col items-start gap-1.5">
+          {smtpCanDeactivate(server) ? (
+            <button
+              type="button"
+              disabled={statusBusy}
+              onClick={onDeactivate}
+              className="px-3 py-1.5 rounded text-xs bg-red-600 hover:bg-red-500 text-white disabled:opacity-40 whitespace-nowrap"
+            >
+              {statusBusy ? 'Updating…' : 'Deactivate'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={statusBusy}
+              onClick={onActivate}
+              className="tactical-btn-primary rounded text-xs px-3 py-1.5 disabled:opacity-40 whitespace-nowrap"
+            >
+              {statusBusy ? 'Updating…' : 'Activate'}
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={!dirty || isSaving}
+            onClick={trySave}
+            className="tactical-btn-primary rounded text-xs px-3 py-1.5 disabled:opacity-40 whitespace-nowrap"
+          >
+            {isSaving ? 'Saving…' : 'Save'}
+          </button>
+          {err ? <p className="text-xs text-red-400 mt-1.5 max-w-[10rem] leading-snug">{err}</p> : null}
+        </div>
       </td>
     </tr>
   );
 }
 
 function smtpStatusBadge(server: SmtpServerItem) {
-  if (!server.isActive) {
-    return {
-      label: 'Inactive',
-      className: 'bg-red-500/15 text-red-300 border border-red-500/20',
-    };
-  }
-
-  if (server.bulkSendEnabled === false) {
-    return {
-      label: 'Excluded from sends',
-      className: 'bg-slate-500/15 text-slate-300 border border-slate-500/25',
-    };
-  }
-
-  if (server.healthScore >= 30) {
+  if (smtpIsEligible(server)) {
     return {
       label: 'Active',
       className: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/20',
     };
   }
-
   return {
-    label: 'Recovering',
-    className: 'bg-amber-500/15 text-amber-300 border border-amber-500/20',
+    label: 'Inactive',
+    className: 'bg-red-500/15 text-red-300 border border-red-500/20',
   };
 }
 
@@ -205,7 +225,7 @@ function SmtpLimitModeCard() {
     <div className="rounded-xl bg-surface-700/40 border border-white/[0.06] p-5">
       <h3 className="font-semibold text-neutral-100 mb-1">When an SMTP send limit is reached</h3>
       <p className="text-sm text-neutral-500 mb-4">
-        Each server still stops at its own per-campaign cap, and the per-minute cap is unchanged. This choice only decides what happens after a server is full.
+        A server that hits its cap or fails is turned off immediately. This choice decides whether the campaign asks you to pick the next active server or switches on its own.
       </p>
       <div className="space-y-3">
         <label className="flex items-start gap-3 text-sm text-neutral-200">
@@ -219,7 +239,7 @@ function SmtpLimitModeCard() {
           />
           <span>
             <span className="font-medium text-neutral-100">Pause and ask</span>
-            <span className="block text-neutral-500">Sending stops so you can pick another healthy SMTP server or abort the campaign.</span>
+            <span className="block text-neutral-500">Sending stops so you can activate or pick another SMTP server, or abort the campaign.</span>
           </span>
         </label>
         <label className="flex items-start gap-3 text-sm text-neutral-200">
@@ -233,7 +253,7 @@ function SmtpLimitModeCard() {
           />
           <span>
             <span className="font-medium text-neutral-100">Automatic rotation</span>
-            <span className="block text-neutral-500">The next configured SMTP account sends the remaining mail. If every server is at its cap, the campaign pauses for you to choose.</span>
+            <span className="block text-neutral-500">The next active SMTP server sends the remaining mail. If none are left, the campaign pauses for you to choose.</span>
           </span>
         </label>
       </div>
@@ -366,6 +386,20 @@ export default function SettingsPage() {
       },
       onError: (err: unknown, variables) => {
         setDeliverySaveError({ id: variables.id, message: apiErrorMessage(err, 'Failed to save delivery settings') });
+      },
+    }
+  );
+  const deactivateSmtp = useMutation(
+    (id: string) => api.post(`/smtp-servers/${id}/deactivate`),
+    {
+      onSuccess: () => {
+        queryClient.invalidateQueries(['smtp-servers']);
+        queryClient.invalidateQueries(['dashboard-stats']);
+        queryClient.invalidateQueries(['deliverability-summary']);
+        setSmtpError('');
+      },
+      onError: (err: unknown) => {
+        setSmtpError(apiErrorMessage(err, 'Failed to deactivate SMTP server'));
       },
     }
   );
@@ -540,14 +574,23 @@ export default function SettingsPage() {
                       </label>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      {!s.isActive && (
+                      {smtpCanDeactivate(s) ? (
+                        <button
+                          type="button"
+                          onClick={() => deactivateSmtp.mutate(s.id)}
+                          disabled={deactivateSmtp.isLoading && deactivateSmtp.variables === s.id}
+                          className="px-4 py-2 rounded text-sm bg-red-600 hover:bg-red-500 text-white disabled:opacity-50"
+                        >
+                          {deactivateSmtp.isLoading && deactivateSmtp.variables === s.id ? 'Deactivating…' : 'Deactivate'}
+                        </button>
+                      ) : (
                         <button
                           type="button"
                           onClick={() => reactivateSmtp.mutate(s.id)}
                           disabled={reactivateSmtp.isLoading && reactivateSmtp.variables === s.id}
                           className="tactical-btn-primary rounded text-sm disabled:opacity-50"
                         >
-                          {reactivateSmtp.isLoading && reactivateSmtp.variables === s.id ? 'Reactivating…' : 'Reactivate SMTP'}
+                          {reactivateSmtp.isLoading && reactivateSmtp.variables === s.id ? 'Activating…' : 'Activate'}
                         </button>
                       )}
                       <button
@@ -788,7 +831,7 @@ export default function SettingsPage() {
                   <div>
                     <h3 className="font-semibold text-neutral-100 mb-1">SMTP rotation &amp; failover</h3>
                     <p className="text-sm text-neutral-400 leading-relaxed">
-                      With multiple eligible servers sharing the same <strong className="text-neutral-300 font-medium">From</strong> address, sends are spread using <strong className="text-neutral-300 font-medium">weight</strong>, <strong className="text-neutral-300 font-medium">health</strong>, and idle time so one host is not hammered (helps avoid rate limits). On connection or temporary SMTP errors, the worker can <strong className="text-neutral-300 font-medium">fail over</strong> to another host before marking a recipient failed. Auth failures do not fail over (same credentials would usually fail everywhere). Uncheck <strong className="text-neutral-300 font-medium">Use in campaigns</strong> on the SMTP tab to exclude a server from rotation while still testing it.
+                      Only an Active server with “Use in campaigns” enabled is used. When a server hits its cap or the connection fails, it is turned off. Automatic rotation continues on the next Active server. Pause and ask stops the campaign so you can activate or choose one. Uncheck <strong className="text-neutral-300 font-medium">Use in campaigns</strong> on the SMTP tab to keep a server out of rotation while you test it.
                     </p>
                   </div>
                 </div>
@@ -800,7 +843,7 @@ export default function SettingsPage() {
                   <div className="p-5 border-b border-white/[0.06]">
                     <h3 className="font-semibold text-neutral-100 mb-1">Active SMTPs — pacing & throttling</h3>
                     <p className="text-sm text-neutral-500">
-                      <strong className="text-neutral-400">Delay after send</strong> adds extra wait time after each successful message on that SMTP. <strong className="text-neutral-400">Max sends/min</strong> caps volume per calendar minute per server. <strong className="text-neutral-400">Per campaign</strong> is that server’s cap for accepted messages. Use <strong className="text-neutral-400">0</strong> for no limit. The choice above decides whether a full server pauses the campaign or the next server continues.
+                      <strong className="text-neutral-400">Activate</strong> turns a server back on and makes it eligible to send. <strong className="text-neutral-400">Deactivate</strong> stops it immediately. <strong className="text-neutral-400">Per campaign</strong> is that server’s cap. At the cap, or if the server fails, it becomes Inactive and the campaign follows the choice above. Use <strong className="text-neutral-400">0</strong> for no per-campaign cap.
                     </p>
                   </div>
                   <ScrollableListRegion ariaLabel="SMTP delivery pacing settings" className="px-2 pb-2">
@@ -829,7 +872,13 @@ export default function SettingsPage() {
                             }}
                             statusBadge={smtpStatusBadge(s)}
                             isSaving={patchDeliverySettings.isLoading && patchDeliverySettings.variables?.id === s.id}
+                            statusBusy={
+                              (reactivateSmtp.isLoading && reactivateSmtp.variables === s.id) ||
+                              (deactivateSmtp.isLoading && deactivateSmtp.variables === s.id)
+                            }
                             saveError={deliverySaveError?.id === s.id ? deliverySaveError.message : null}
+                            onActivate={() => reactivateSmtp.mutate(s.id)}
+                            onDeactivate={() => deactivateSmtp.mutate(s.id)}
                             onSave={(data) => patchDeliverySettings.mutate({ id: s.id, data })}
                           />
                         ))}
@@ -880,7 +929,7 @@ export default function SettingsPage() {
                 <ul className="text-sm text-neutral-400 space-y-1.5">
                   <li>• Add multiple SMTP servers to distribute load and improve deliverability.</li>
                   <li>• Use the SMTP Tester to verify each server before campaigns.</li>
-                  <li>• Inactive servers can be reactivated from the SMTP Configuration tab.</li>
+                  <li>• Use Activate and Deactivate in this table to turn a server on or off. Inactive servers are skipped until you activate them.</li>
                 </ul>
               </div>
             </div>

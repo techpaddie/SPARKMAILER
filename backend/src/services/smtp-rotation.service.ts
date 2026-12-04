@@ -63,10 +63,24 @@ export const smtpRotationService = {
    */
   async getSmtpById(userId: string, id: string): Promise<SmtpConfig | null> {
     const s = await prisma.smtpServer.findFirst({
-      where: { id, userId, isActive: true, bulkSendEnabled: true },
+      where: {
+        id,
+        userId,
+        isActive: true,
+        bulkSendEnabled: true,
+        healthScore: { gte: HEALTH_THRESHOLD },
+      },
     });
     if (!s) return null;
     return mapServer(s);
+  },
+
+  /** Take a server out of campaign sending until the user activates it again. */
+  async markUnavailable(smtpId: string): Promise<void> {
+    await prisma.smtpServer.update({
+      where: { id: smtpId },
+      data: { isActive: false, lastHealthAt: new Date() },
+    });
   },
 
   /**

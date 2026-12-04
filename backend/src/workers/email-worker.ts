@@ -14,13 +14,13 @@ import {
   startSmtpTransportIdleSweep,
 } from '../services/smtp-pooled-transport.service';
 import { publishCampaignTouch } from '../realtime/publisher';
-import { classifySmtpFailure, isSmtpAccountSendLimit, isSmtpAuthenticationFailure } from '../services/smtp-outcome';
+import { classifySmtpFailure, isSmtpAccountSendLimit, isSmtpServerUnavailable } from '../services/smtp-outcome';
 import { applyNativeTracking, buildTrackingLinks } from '../services/email-tracking-html';
 import { htmlToPlainText, looksLikeHtml, plainTextToEmailHtml } from '../services/email-body';
 import { buildTrackingBaseUrl } from '../services/email-headers.service';
 import { ensureSmtpSchema } from '../utils/ensure-smtp-schema';
 import { ensureListSchema } from '../utils/ensure-list-schema';
-import { pauseCampaignForSendLimit, pauseCampaignForSmtpOutage, startDueCampaigns } from '../services/campaign-send';
+import { pauseCampaignForSendLimit, startDueCampaigns } from '../services/campaign-send';
 import { claimCampaignSmtpSend, exhaustCampaignSmtpSend, releaseCampaignSmtpSend } from '../services/smtp-send-limit';
 import { recycleContact, recycleProcessedContacts } from '../services/recycle-list';
 
@@ -65,28 +65,6 @@ function isSmtpAuthCommandRateLimitError(err: unknown): boolean {
   return /too many auth commands/i.test(msg) || /\b450\b[\s\S]{0,80}auth commands/i.test(msg) || /4\.7\.1[\s\S]{0,40}too many auth/i.test(msg);
 }
 
-function isNonRetryableSmtpError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: string }).code) : '';
-  if (isSmtpAuthCommandRateLimitError(err)) return false;
-  if (code === 'EAUTH') return true;
-  if (/535\b/.test(msg)) return true;
-  if (/5\.7\.\d+/.test(msg)) return true;
-  if (/authentication failed|invalid login|not allowed to authenticate|badcredentials|username and password not accepted/i.test(msg)) {
-    return true;
-  }
-  if (/too many.*login|login.*rate limit|authentication.*rate|try again later/i.test(msg)) return true;
-  return false;
-}
-
-/** Try another SMTP host only for retryable transport failures. Recipient rejects follow the address, not the server. */
-function shouldFailoverToAlternateSmtp(err: unknown): boolean {
-  if (isNonRetryableSmtpError(err)) return false;
-  if (isSmtpAuthCommandRateLimitError(err)) return false;
-  const outcome = classifySmtpFailure(err);
-  return outcome.kind === 'failure' && outcome.retry;
-}
-
 function pickFromPool(servers: SmtpConfig[], exclude: Set<string>, fromEmail: string): SmtpConfig | null {
   const want = fromEmail.toLowerCase();
   const open = servers.filter((server) => !exclude.has(server.id));
@@ -98,18 +76,14 @@ function pickFromPool(servers: SmtpConfig[], exclude: Set<string>, fromEmail: st
 
 async function pickNextSmtpForJob(data: EmailJobData, exclude: Set<string>): Promise<SmtpConfig | null> {
   const { userId, fromEmail, smtpServerId } = data;
+  const healthy = await smtpRotationService.getBulkRotationPool(userId);
 
   if (smtpServerId && !exclude.has(smtpServerId)) {
-    const bound = await smtpRotationService.getSmtpById(userId, smtpServerId);
+    const bound = healthy.find((server) => server.id === smtpServerId);
     if (bound) return bound;
   }
 
-  const healthy = await smtpRotationService.getBulkRotationPool(userId);
-  const fromHealthy = pickFromPool(healthy, exclude, fromEmail);
-  if (fromHealthy) return fromHealthy;
-
-  const active = await smtpRotationService.getActiveBulkServers(userId);
-  return pickFromPool(active, exclude, fromEmail);
+  return pickFromPool(healthy, exclude, fromEmail);
 }
 
 function limitDetailFor(smtp: SmtpConfig): string {
@@ -223,7 +197,7 @@ async function processEmailJob(job: Job<EmailJobData>) {
     await pauseCampaignForSendLimit(
       campaignId,
       rotateOnLimit
-        ? 'Every SMTP server has reached its send limit for this campaign. Choose another server or abort.'
+        ? 'Every SMTP server is inactive or at its send limit. Activate a server, choose another one, or abort.'
         : limitDetail,
       limitSmtpId
     );
@@ -247,6 +221,8 @@ async function processEmailJob(job: Job<EmailJobData>) {
         lastWasLimit = true;
         limitSmtpId = smtp.id;
         limitDetail = limitDetailFor(smtp);
+        await smtpRotationService.markUnavailable(smtp.id);
+        invalidatePooledSmtpTransport(smtp.id);
         if (!rotateOnLimit) {
           await pauseForLimit();
           return { skipped: true, paused: true };
@@ -349,15 +325,22 @@ async function processEmailJob(job: Job<EmailJobData>) {
       await releaseCampaignSmtpSend(campaignId, smtp.id).catch((releaseErr) => {
         console.warn('[SMTP limit] Could not release a reserved send', releaseErr);
       });
-      if (isSmtpAccountSendLimit(err)) {
+      const accountLimited = isSmtpAccountSendLimit(err);
+      if (accountLimited || isSmtpServerUnavailable(err)) {
         blockedByLimit = true;
         lastWasLimit = true;
         limitSmtpId = smtp.id;
-        limitDetail = limitDetailFor(smtp);
+        limitDetail = accountLimited
+          ? limitDetailFor(smtp)
+          : `${smtp.fromEmail} is unavailable and was turned off. Choose another SMTP server or abort.`;
         sendAttempts = Math.max(0, sendAttempts - 1);
-        await exhaustCampaignSmtpSend(campaignId, smtp.id).catch((exhaustErr) => {
-          console.warn('[SMTP limit] Could not mark server full for this campaign', exhaustErr);
-        });
+        await smtpRotationService.markUnavailable(smtp.id);
+        invalidatePooledSmtpTransport(smtp.id);
+        if (accountLimited) {
+          await exhaustCampaignSmtpSend(campaignId, smtp.id).catch((exhaustErr) => {
+            console.warn('[SMTP limit] Could not mark server full for this campaign', exhaustErr);
+          });
+        }
         if (!rotateOnLimit) {
           await pauseForLimit();
           return { skipped: true, paused: true };
@@ -366,9 +349,6 @@ async function processEmailJob(job: Job<EmailJobData>) {
       }
       lastErr = err;
       lastWasLimit = false;
-      if (shouldFailoverToAlternateSmtp(err)) {
-        continue;
-      }
       break;
     }
   }
@@ -396,15 +376,12 @@ async function processEmailJob(job: Job<EmailJobData>) {
     if (paused?.status === 'PAUSED' && pauseReason === 'smtp-limit') {
       return { skipped: true, paused: true };
     }
-    const activeServers = await smtpRotationService.getActiveBulkServers(userId);
-    const authenticationRejected = isSmtpAuthenticationFailure(err);
-    if (activeServers.length === 0 || authenticationRejected) {
-      if (smtpForFailure && authenticationRejected) await smtpRotationService.recordFailure(smtpForFailure.id);
-      await pauseCampaignForSmtpOutage(
+    const healthyServers = await smtpRotationService.getBulkRotationPool(userId);
+    if (healthyServers.length === 0) {
+      await pauseCampaignForSendLimit(
         campaignId,
-        activeServers.length === 0
-          ? 'No active SMTP server is available for this campaign.'
-          : outcome.message
+        'No active SMTP server is available. Activate one, choose another server, or abort.',
+        limitSmtpId || smtpForFailure?.id || healthyServers[0]?.id || ''
       );
       return { skipped: true, paused: true };
     }
