@@ -142,7 +142,6 @@ export const smtpRotationService = {
         avgResponseMs,
         lastUsedAt: new Date(),
         lastHealthAt: new Date(),
-        isActive: healthScore >= HEALTH_THRESHOLD,
       },
     });
   },
@@ -161,7 +160,6 @@ export const smtpRotationService = {
         failureCount,
         healthScore,
         lastHealthAt: new Date(),
-        isActive: healthScore >= HEALTH_THRESHOLD,
       },
     });
   },
@@ -180,7 +178,6 @@ export const smtpRotationService = {
         bounceCount,
         healthScore: newHealth,
         lastHealthAt: new Date(),
-        isActive: newHealth >= HEALTH_THRESHOLD,
       },
     });
   },

@@ -14,7 +14,7 @@ import {
   startSmtpTransportIdleSweep,
 } from '../services/smtp-pooled-transport.service';
 import { publishCampaignTouch } from '../realtime/publisher';
-import { classifySmtpFailure, isSmtpAccountSendLimit } from '../services/smtp-outcome';
+import { classifySmtpFailure, isSmtpAccountSendLimit, isSmtpAuthenticationFailure } from '../services/smtp-outcome';
 import { applyNativeTracking, buildTrackingLinks } from '../services/email-tracking-html';
 import { htmlToPlainText, looksLikeHtml, plainTextToEmailHtml } from '../services/email-body';
 import { buildTrackingBaseUrl } from '../services/email-headers.service';
@@ -396,9 +396,18 @@ async function processEmailJob(job: Job<EmailJobData>) {
     if (paused?.status === 'PAUSED' && pauseReason === 'smtp-limit') {
       return { skipped: true, paused: true };
     }
-    if (smtpForFailure) await smtpRotationService.recordFailure(smtpForFailure.id);
-    await pauseCampaignForSmtpOutage(campaignId, outcome.message);
-    return { skipped: true, paused: true };
+    const activeServers = await smtpRotationService.getActiveBulkServers(userId);
+    const authenticationRejected = isSmtpAuthenticationFailure(err);
+    if (activeServers.length === 0 || authenticationRejected) {
+      if (smtpForFailure && authenticationRejected) await smtpRotationService.recordFailure(smtpForFailure.id);
+      await pauseCampaignForSmtpOutage(
+        campaignId,
+        activeServers.length === 0
+          ? 'No active SMTP server is available for this campaign.'
+          : outcome.message
+      );
+      return { skipped: true, paused: true };
+    }
   }
 
   if (giveUp) {

@@ -29,6 +29,14 @@ export async function releaseCampaignSmtpSend(campaignId: string, smtpServerId: 
   `;
 }
 
+/** Drop a provider-refusal marker so resume can send on an active server again. Configured caps stay. */
+export async function clearProviderExhaustedSends(campaignId: string): Promise<void> {
+  await prisma.$executeRaw`
+    DELETE FROM "CampaignSmtpSend"
+    WHERE "campaignId" = ${campaignId} AND "sentCount" >= ${PROVIDER_EXHAUSTED_COUNT}
+  `;
+}
+
 /** The provider rejected further mail from this account. Later messages skip it without marking it unhealthy. */
 export async function exhaustCampaignSmtpSend(campaignId: string, smtpServerId: string): Promise<void> {
   await prisma.$executeRaw`

@@ -28,10 +28,7 @@ export function classifySmtpFailure(err: unknown): SmtpFailureOutcome {
   const code = responseCodeFrom(err, message, meta.responseCode);
 
   const senderRejected = /sender address rejected|from address rejected|mail from rejected/.test(lower);
-  const authFailure =
-    meta.code === 'EAUTH' ||
-    /\b535\b/.test(message) ||
-    /authentication failed|invalid login|not allowed to authenticate|badcredentials|username and password not accepted/.test(lower);
+  const authFailure = isSmtpAuthenticationFailure(err);
   const authRateLimit = /too many auth commands|too many.*login|login.*rate limit|authentication.*rate/.test(lower);
 
   if (authFailure || authRateLimit) {
@@ -76,9 +73,21 @@ export function classifySmtpFailure(err: unknown): SmtpFailureOutcome {
   return { kind: 'failure', responseCode: code, message, retry: network };
 }
 
+/** Login was rejected. A timeout or a rate limit is not an authentication failure. */
+export function isSmtpAuthenticationFailure(err: unknown): boolean {
+  const meta = extractNodemailerSmtpMeta(err);
+  const message = meta.message || '';
+  const lower = message.toLowerCase();
+  return (
+    meta.code === 'EAUTH' ||
+    /\b535\b/.test(message) ||
+    /authentication failed|invalid login|not allowed to authenticate|badcredentials|username and password not accepted/.test(lower)
+  );
+}
+
 /**
- * The SMTP account itself is refusing more mail (quota, rate, or a daily cap).
- * This follows the server, not the recipient, and must not mark that server unhealthy.
+ * The account hit a configured sending quota. Temporary rate limits stay retryable
+ * and must not pause the campaign or turn the server off.
  */
 export function isSmtpAccountSendLimit(err: unknown): boolean {
   const meta = extractNodemailerSmtpMeta(err);
@@ -86,7 +95,7 @@ export function isSmtpAccountSendLimit(err: unknown): boolean {
   if (/mailbox full|mailbox is full|user is over quota|recipient.*quota|over quota.*mailbox|storage quota/.test(message)) {
     return false;
   }
-  return /sending limit|send limit|message limit|rate limit|rate limited|ratelimit|too many messages|too many emails|too many mails|too many recipients|daily limit|daily user sending|hourly limit|messages per hour|messages per day|outbound quota|sender quota|account quota|quota exceeded|sending quota|throttl|exceeded the maximum|limit exceeded|thread limit|unusual rate|exceeded (its |the |your )?(sending |message |daily |hourly )?limit/.test(
+  return /sending limit|send limit|daily limit|daily user sending|hourly limit|messages per hour|messages per day|outbound quota|sender quota|account quota|quota exceeded|sending quota|exceeded (its |the |your )?(sending |message |daily |hourly )?limit/.test(
     message
   );
 }

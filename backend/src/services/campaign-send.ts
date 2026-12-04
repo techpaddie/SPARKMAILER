@@ -5,7 +5,7 @@ import { licenseService } from './license.service';
 import { publishCampaignTouch } from '../realtime/publisher';
 import { resolveCampaignMessage, type BodyFormat } from './email-body';
 import { findProcessedEmails } from './campaign-recipients';
-import { PROVIDER_EXHAUSTED_COUNT } from './smtp-send-limit';
+import { clearProviderExhaustedSends, PROVIDER_EXHAUSTED_COUNT } from './smtp-send-limit';
 import { env } from '../config';
 
 type CampaignMetadata = {
@@ -119,16 +119,22 @@ export async function dispatchCampaignSend(input: {
     throw new CampaignSendError('Campaign cannot be started', 400);
   }
 
-  const pool = await smtpRotationService.getBulkRotationPool(input.userId);
-  if (pool.length === 0) {
+  if (campaign.status === 'PAUSED') {
+    await clearProviderExhaustedSends(campaign.id);
+  }
+
+  const active = await smtpRotationService.getActiveBulkServers(input.userId);
+  if (active.length === 0) {
     throw new CampaignSendError(
-      'No SMTP servers are available for campaign sending. Enable “Use in campaigns” on at least one server, ensure it is active, and health is above the threshold.',
+      'No SMTP servers are available for campaign sending. Turn on an SMTP server and enable “Use in campaigns”.',
       400
     );
   }
-  const chosen = input.smtpServerId ? pool.find((server) => server.id === input.smtpServerId) : undefined;
+  const healthy = active.filter((server) => server.healthScore >= 30);
+  const pool = healthy.length > 0 ? healthy : active;
+  const chosen = input.smtpServerId ? active.find((server) => server.id === input.smtpServerId) : undefined;
   if (input.smtpServerId && !chosen) {
-    throw new CampaignSendError('That SMTP server is not available. It must be active, healthy, and enabled for campaigns.', 400);
+    throw new CampaignSendError('That SMTP server is not available. It must be active and enabled for campaigns.', 400);
   }
   if (chosen) {
     const used = await prisma.$queryRaw<{ sentCount: number }[]>`
