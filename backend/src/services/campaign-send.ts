@@ -5,6 +5,7 @@ import { licenseService } from './license.service';
 import { publishCampaignTouch } from '../realtime/publisher';
 import { resolveCampaignMessage, type BodyFormat } from './email-body';
 import { findProcessedEmails } from './campaign-recipients';
+import { PROVIDER_EXHAUSTED_COUNT } from './smtp-send-limit';
 import { env } from '../config';
 
 type CampaignMetadata = {
@@ -48,6 +49,7 @@ export async function pauseCampaignForSmtpOutage(campaignId: string, detail: str
   if (campaign.status !== 'SENDING' && campaign.status !== 'QUEUED') return;
 
   const metadata = asMetadata(campaign.metadata);
+  if (metadata.pauseReason === 'smtp-limit') return;
   await prisma.campaign.update({
     where: { id: campaignId },
     data: {
@@ -128,12 +130,15 @@ export async function dispatchCampaignSend(input: {
   if (input.smtpServerId && !chosen) {
     throw new CampaignSendError('That SMTP server is not available. It must be active, healthy, and enabled for campaigns.', 400);
   }
-  if (chosen && chosen.maxSendsPerCampaign > 0) {
+  if (chosen) {
     const used = await prisma.$queryRaw<{ sentCount: number }[]>`
       SELECT "sentCount" FROM "CampaignSmtpSend"
       WHERE "campaignId" = ${campaign.id} AND "smtpServerId" = ${chosen.id}
     `;
-    if ((used[0]?.sentCount ?? 0) >= chosen.maxSendsPerCampaign) {
+    const sentCount = used[0]?.sentCount ?? 0;
+    const atConfiguredCap = chosen.maxSendsPerCampaign > 0 && sentCount >= chosen.maxSendsPerCampaign;
+    const providerRefused = sentCount >= PROVIDER_EXHAUSTED_COUNT;
+    if (atConfiguredCap || providerRefused) {
       throw new CampaignSendError(
         'That SMTP server has already reached its send limit for this campaign. Raise the limit or pick another server.',
         400
@@ -170,7 +175,13 @@ export async function dispatchCampaignSend(input: {
     }
 
     const peers = pool.filter((server) => server.fromEmail.toLowerCase() === primary.fromEmail.toLowerCase());
-    const useDistributedRotation = !input.smtpServerId && peers.length > 1;
+    const sender = await prisma.user.findUnique({
+      where: { id: input.userId },
+      select: { smtpLimitMode: true },
+    });
+    const rotateOnLimit = sender?.smtpLimitMode === 'rotate';
+    // A chosen server stays pinned until it hits its cap. Automatic rotation may then use any other account.
+    const useDistributedRotation = !input.smtpServerId && (rotateOnLimit || peers.length > 1);
     const metadata = asMetadata(campaign.metadata);
     const message = resolveCampaignMessage({
       customBody: metadata.htmlContent,

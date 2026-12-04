@@ -129,6 +129,21 @@ function campaignStatusLabel(c: { status: string; scheduledAt?: string | null })
   return isScheduledDraft(c) ? 'SCHEDULED' : c.status;
 }
 
+function campaignSmtpChoices(
+  servers: { id: string; name?: string; fromEmail: string; isActive?: boolean; bulkSendEnabled?: boolean; healthScore?: number }[],
+  excludeId?: string
+) {
+  return servers
+    .filter(
+      (server) =>
+        server.isActive &&
+        server.bulkSendEnabled !== false &&
+        (server.healthScore ?? 0) >= 30 &&
+        server.id !== excludeId
+    )
+    .map((server) => ({ id: server.id, name: server.name || server.fromEmail, fromEmail: server.fromEmail }));
+}
+
 function SmtpLimitPanel({
   detail,
   servers,
@@ -939,9 +954,7 @@ export default function CampaignsPage() {
               <SmtpLimitPanel
                 key={c.id}
                 detail={c.metadata?.pauseDetail || `${c.name} reached an SMTP send limit.`}
-                servers={smtpFromList
-                  .filter((s: { isActive?: boolean; bulkSendEnabled?: boolean; healthScore?: number }) => s.isActive && s.bulkSendEnabled !== false && (s.healthScore ?? 0) >= 30)
-                  .map((s: { id: string; name?: string; fromEmail: string }) => ({ id: s.id, name: s.name || s.fromEmail, fromEmail: s.fromEmail }))}
+                servers={campaignSmtpChoices(smtpFromList, c.metadata?.limitSmtpServerId)}
                 busy={continueWithSmtp.isLoading || abortLimitedCampaign.isLoading}
                 onContinue={(smtpServerId) => continueWithSmtp.mutate({ id: c.id, smtpServerId })}
                 onAbort={() => abortLimitedCampaign.mutate(c.id)}
@@ -1396,9 +1409,7 @@ export default function CampaignsPage() {
               <div className="bg-gray-900 px-4 py-3 border-b border-amber-500/30">
                 <SmtpLimitPanel
                   detail={cliData.metadata.pauseDetail || 'This SMTP server reached its send limit.'}
-                  servers={smtpFromList
-                    .filter((s: { isActive?: boolean; bulkSendEnabled?: boolean; healthScore?: number }) => s.isActive && s.bulkSendEnabled !== false && (s.healthScore ?? 0) >= 30)
-                    .map((s: { id: string; name?: string; fromEmail: string }) => ({ id: s.id, name: s.name || s.fromEmail, fromEmail: s.fromEmail }))}
+                  servers={campaignSmtpChoices(smtpFromList, cliData.metadata.limitSmtpServerId)}
                   busy={continueWithSmtp.isLoading || abortLimitedCampaign.isLoading}
                   onContinue={(smtpServerId) => continueWithSmtp.mutate({ id: cliCampaignId, smtpServerId })}
                   onAbort={() => abortLimitedCampaign.mutate(cliCampaignId)}
@@ -1528,9 +1539,7 @@ export default function CampaignsPage() {
                         <div className="mt-3">
                           <SmtpLimitPanel
                             detail={campaignDetail.metadata.pauseDetail || 'This SMTP server reached its send limit.'}
-                            servers={smtpFromList
-                              .filter((s: { isActive?: boolean; bulkSendEnabled?: boolean; healthScore?: number }) => s.isActive && s.bulkSendEnabled !== false && (s.healthScore ?? 0) >= 30)
-                              .map((s: { id: string; name?: string; fromEmail: string }) => ({ id: s.id, name: s.name || s.fromEmail, fromEmail: s.fromEmail }))}
+                            servers={campaignSmtpChoices(smtpFromList, campaignDetail.metadata.limitSmtpServerId)}
                             busy={continueWithSmtp.isLoading || abortLimitedCampaign.isLoading}
                             onContinue={(smtpServerId) => continueWithSmtp.mutate({ id: campaignDetail.id, smtpServerId })}
                             onAbort={() => abortLimitedCampaign.mutate(campaignDetail.id)}

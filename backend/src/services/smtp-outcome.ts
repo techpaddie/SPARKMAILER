@@ -75,3 +75,18 @@ export function classifySmtpFailure(err: unknown): SmtpFailureOutcome {
   );
   return { kind: 'failure', responseCode: code, message, retry: network };
 }
+
+/**
+ * The SMTP account itself is refusing more mail (quota, rate, or a daily cap).
+ * This follows the server, not the recipient, and must not mark that server unhealthy.
+ */
+export function isSmtpAccountSendLimit(err: unknown): boolean {
+  const meta = extractNodemailerSmtpMeta(err);
+  const message = `${meta.message}\n${meta.response ?? ''}`.toLowerCase();
+  if (/mailbox full|mailbox is full|user is over quota|recipient.*quota|over quota.*mailbox|storage quota/.test(message)) {
+    return false;
+  }
+  return /sending limit|send limit|message limit|rate limit|rate limited|ratelimit|too many messages|too many emails|too many mails|too many recipients|daily limit|daily user sending|hourly limit|messages per hour|messages per day|outbound quota|sender quota|account quota|quota exceeded|sending quota|throttl|exceeded the maximum|limit exceeded|thread limit|unusual rate|exceeded (its |the |your )?(sending |message |daily |hourly )?limit/.test(
+    message
+  );
+}

@@ -73,12 +73,17 @@ export const smtpRotationService = {
    * Healthy servers eligible for campaign rotation (respects user “exclude from campaigns”).
    */
   async getBulkRotationPool(userId: string): Promise<SmtpConfig[]> {
+    const servers = await smtpRotationService.getActiveBulkServers(userId);
+    return servers.filter((s) => s.healthScore >= HEALTH_THRESHOLD);
+  },
+
+  /** Active campaign servers, including ones under the health threshold, so a full account can hand off. */
+  async getActiveBulkServers(userId: string): Promise<SmtpConfig[]> {
     const servers = await prisma.smtpServer.findMany({
       where: { userId, isActive: true, bulkSendEnabled: true },
       orderBy: { healthScore: 'desc' },
     });
-
-    return servers.filter((s) => s.healthScore >= HEALTH_THRESHOLD).map(mapServer);
+    return servers.map(mapServer);
   },
 
   /**
