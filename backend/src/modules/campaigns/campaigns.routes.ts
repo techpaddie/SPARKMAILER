@@ -8,6 +8,7 @@ const router = Router();
 router.use(authMiddleware, licenseValidationMiddleware);
 
 router.get('/', campaignsController.list);
+router.get('/:id/smtp-usage', campaignsController.smtpUsage);
 router.get('/:id', campaignsController.getOne);
 router.post('/', campaignsController.create);
 router.post(

@@ -23,6 +23,7 @@ type SmtpServerItem = {
   sendDelayMs: number;
   maxSendsPerMinute: number;
   maxSendsPerCampaign?: number;
+  campaignEmailsSent?: number;
 };
 
 function smtpIsEligible(server: { isActive: boolean; healthScore: number; bulkSendEnabled?: boolean }) {
@@ -113,6 +114,9 @@ function SmtpDeliveryControlsRow({
         ) : null}
       </td>
       <td className="py-3 px-2 align-top whitespace-nowrap text-sm text-neutral-400">{Math.round(server.healthScore)}%</td>
+      <td className="py-3 px-2 align-top whitespace-nowrap text-sm text-neutral-100 tabular-nums" title="Accepted campaign emails sent through this server">
+        {(server.campaignEmailsSent ?? 0).toLocaleString()}
+      </td>
       <td className="py-3 px-2 align-top">
         <input
           type="number"
@@ -843,15 +847,16 @@ export default function SettingsPage() {
                   <div className="p-5 border-b border-white/[0.06]">
                     <h3 className="font-semibold text-neutral-100 mb-1">Active SMTPs — pacing & throttling</h3>
                     <p className="text-sm text-neutral-500">
-                      <strong className="text-neutral-400">Activate</strong> turns a server back on and makes it eligible to send. <strong className="text-neutral-400">Deactivate</strong> stops it immediately. <strong className="text-neutral-400">Per campaign</strong> is that server’s cap. At the cap, or if the server fails, it becomes Inactive and the campaign follows the choice above. Use <strong className="text-neutral-400">0</strong> for no per-campaign cap.
+                      <strong className="text-neutral-400">Sent</strong> is the number of campaign emails accepted through that server. <strong className="text-neutral-400">Activate</strong> turns a server back on. <strong className="text-neutral-400">Per campaign</strong> is that server’s cap. At the cap, or if the server fails, it becomes Inactive. Use <strong className="text-neutral-400">0</strong> for no per-campaign cap.
                     </p>
                   </div>
                   <ScrollableListRegion ariaLabel="SMTP delivery pacing settings" className="px-2 pb-2">
-                    <table className="w-full min-w-[760px] table-fixed border-collapse text-sm">
+                    <table className="w-full min-w-[860px] table-fixed border-collapse text-sm">
                       <thead className="sticky top-0 z-10 bg-surface-900/95 backdrop-blur-sm border-b border-white/[0.08]">
                         <tr>
                           <th className="text-left py-3 px-3 text-xs font-medium text-neutral-500 font-sans whitespace-nowrap">Server</th>
                           <th className="text-left py-3 px-2 text-xs font-medium text-neutral-500 font-sans whitespace-nowrap">Health</th>
+                          <th className="text-left py-3 px-2 text-xs font-medium text-neutral-500 font-sans whitespace-nowrap">Sent</th>
                           <th className="text-left py-3 px-2 text-xs font-medium text-neutral-500 font-sans whitespace-nowrap">Weight</th>
                           <th className="text-left py-3 px-2 text-xs font-medium text-neutral-500 font-sans whitespace-nowrap">Delay (ms)</th>
                           <th className="text-left py-3 px-2 text-xs font-medium text-neutral-500 font-sans whitespace-nowrap">Max/min</th>

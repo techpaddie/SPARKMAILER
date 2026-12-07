@@ -10,6 +10,7 @@ import { resolveTxt } from 'dns/promises';
 import { buildProtectiveHeaders, cleanDisplayName, sanitizeMailSubject } from '../../services/email-headers.service';
 import { smtpRotationService } from '../../services/smtp-rotation.service';
 import { resumeSmtpPausedCampaigns } from '../../services/campaign-send';
+import { campaignEmailsSentByServer } from '../../services/smtp-send-limit';
 import { extractNodemailerSmtpMeta } from '../../utils/nodemailer-error-meta';
 
 const createSchema = z.object({
@@ -54,6 +55,7 @@ function toPublic(server: {
   maxSendsPerMinute: number;
   maxSendsPerCampaign: number;
   bulkSendEnabled: boolean;
+  campaignEmailsSent?: number;
 }) {
   return {
     id: server.id,
@@ -71,6 +73,7 @@ function toPublic(server: {
     maxSendsPerMinute: server.maxSendsPerMinute,
     maxSendsPerCampaign: server.maxSendsPerCampaign,
     bulkSendEnabled: server.bulkSendEnabled,
+    campaignEmailsSent: server.campaignEmailsSent ?? 0,
   };
 }
 
@@ -80,7 +83,8 @@ export async function list(req: AuthenticatedRequest, res: Response) {
       where: { userId: req.user!.id },
       orderBy: { healthScore: 'desc' },
     });
-    res.json(servers.map((s) => toPublic(s)));
+    const sentByServer = await campaignEmailsSentByServer(req.user!.id);
+    res.json(servers.map((s) => toPublic({ ...s, campaignEmailsSent: sentByServer.get(s.id) ?? 0 })));
   } catch (err) {
     fail(res, err);
   }

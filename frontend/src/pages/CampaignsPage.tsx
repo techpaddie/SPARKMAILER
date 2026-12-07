@@ -129,55 +129,109 @@ function campaignStatusLabel(c: { status: string; scheduledAt?: string | null })
   return isScheduledDraft(c) ? 'SCHEDULED' : c.status;
 }
 
-function campaignSmtpChoices(
-  servers: { id: string; name?: string; fromEmail: string; isActive?: boolean; bulkSendEnabled?: boolean; healthScore?: number }[],
-  excludeId?: string
-) {
-  return servers
-    .filter(
-      (server) =>
-        server.isActive &&
-        server.bulkSendEnabled !== false &&
-        (server.healthScore ?? 0) >= 30 &&
-        server.id !== excludeId
-    )
-    .map((server) => ({ id: server.id, name: server.name || server.fromEmail, fromEmail: server.fromEmail }));
+type CampaignSmtpUsage = {
+  id: string;
+  name: string;
+  fromEmail: string;
+  maxSendsPerCampaign: number;
+  sentCount: number;
+  providerStopped: boolean;
+  atCap: boolean;
+  eligible: boolean;
+};
+
+function smtpUsageLabel(server: CampaignSmtpUsage) {
+  if (server.providerStopped) return 'Provider limit';
+  if (server.atCap) return 'At cap';
+  if (!server.eligible) return 'Inactive';
+  return 'Available';
+}
+
+function smtpSentLabel(server: CampaignSmtpUsage) {
+  if (server.providerStopped) return 'Stopped';
+  const sent = server.sentCount.toLocaleString();
+  if (server.maxSendsPerCampaign > 0) return `${sent} / ${server.maxSendsPerCampaign.toLocaleString()}`;
+  return `${sent} sent`;
 }
 
 function SmtpLimitPanel({
+  campaignId,
   detail,
-  servers,
   busy,
   onContinue,
   onAbort,
 }: {
+  campaignId: string;
   detail: string;
-  servers: { id: string; name: string; fromEmail: string }[];
   busy: boolean;
   onContinue: (smtpServerId: string) => void;
   onAbort: () => void;
 }) {
-  const [smtpServerId, setSmtpServerId] = useState(servers[0]?.id ?? '');
+  const { data: servers = [], isLoading } = useQuery(
+    ['campaign-smtp-usage', campaignId],
+    () => api.get<CampaignSmtpUsage[]>(`/campaigns/${campaignId}/smtp-usage`).then((r) => r.data),
+    { refetchInterval: 4000 }
+  );
+  const eligibleIds = servers.filter((server) => server.eligible).map((server) => server.id).join('|');
+  const [smtpServerId, setSmtpServerId] = useState('');
   useEffect(() => {
-    if (!servers.some((server) => server.id === smtpServerId)) {
-      setSmtpServerId(servers[0]?.id ?? '');
-    }
-  }, [servers, smtpServerId]);
+    const ids = eligibleIds ? eligibleIds.split('|') : [];
+    setSmtpServerId((current) => (ids.includes(current) ? current : ids[0] ?? ''));
+  }, [eligibleIds]);
+
   return (
     <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 space-y-3">
       <p className="text-sm text-amber-100">{detail}</p>
-      <p className="text-xs text-neutral-300">Choose a healthy SMTP server to send the remaining addresses, or abort the campaign.</p>
-      {servers.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={smtpServerId}
-            onChange={(e) => setSmtpServerId(e.target.value)}
-            className="tactical-input px-3 py-2 rounded text-sm max-w-xs"
-          >
-            {servers.map((server) => (
-              <option key={server.id} value={server.id}>{server.name} ({server.fromEmail})</option>
-            ))}
-          </select>
+      <p className="text-xs text-neutral-300">
+        Emails accepted on each SMTP server in this campaign. Continue on a server that still has room, or abort.
+      </p>
+      {isLoading ? (
+        <p className="text-xs text-neutral-400">Loading SMTP activity…</p>
+      ) : (
+        <ul className="space-y-2">
+          {servers.map((server) => {
+            const selected = server.id === smtpServerId;
+            return (
+              <li key={server.id}>
+                <label
+                  className={`flex items-center gap-3 rounded-lg border px-3 py-2 ${
+                    server.eligible
+                      ? selected
+                        ? 'border-primary-400/60 bg-primary-500/10 cursor-pointer'
+                        : 'border-white/10 bg-black/20 cursor-pointer'
+                      : 'border-white/5 bg-black/10 opacity-70 cursor-not-allowed'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name={`smtp-continue-${campaignId}`}
+                    className="accent-primary-400"
+                    checked={selected}
+                    disabled={!server.eligible || busy}
+                    onChange={() => setSmtpServerId(server.id)}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm text-neutral-100 truncate">{server.name}</span>
+                    <span className="block text-xs text-neutral-500 truncate">{server.fromEmail}</span>
+                  </span>
+                  <span className="text-sm tabular-nums text-neutral-100 whitespace-nowrap">{smtpSentLabel(server)}</span>
+                  <span
+                    className={`text-[11px] px-2 py-0.5 rounded-full whitespace-nowrap ${
+                      server.eligible
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-red-500/15 text-red-300'
+                    }`}
+                  >
+                    {smtpUsageLabel(server)}
+                  </span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {eligibleIds ? (
           <button
             type="button"
             disabled={busy || !smtpServerId}
@@ -186,28 +240,18 @@ function SmtpLimitPanel({
           >
             Continue
           </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onAbort}
-            className="px-4 py-2 rounded text-sm bg-red-600 hover:bg-red-500 text-white disabled:opacity-50"
-          >
-            Abort
-          </button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-xs text-amber-200">No other healthy SMTP server is available.</p>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onAbort}
-            className="px-4 py-2 rounded text-sm bg-red-600 hover:bg-red-500 text-white disabled:opacity-50"
-          >
-            Abort
-          </button>
-        </div>
-      )}
+        ) : (
+          !isLoading && <p className="text-xs text-amber-200">No active SMTP server still has room for this campaign.</p>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onAbort}
+          className="px-4 py-2 rounded text-sm bg-red-600 hover:bg-red-500 text-white disabled:opacity-50"
+        >
+          Abort
+        </button>
+      </div>
     </div>
   );
 }
@@ -953,8 +997,8 @@ export default function CampaignsPage() {
             {campaigns.filter((c) => c.status === 'PAUSED' && c.metadata?.pauseReason === 'smtp-limit').map((c) => (
               <SmtpLimitPanel
                 key={c.id}
+                campaignId={c.id}
                 detail={c.metadata?.pauseDetail || `${c.name} reached an SMTP send limit.`}
-                servers={campaignSmtpChoices(smtpFromList, c.metadata?.limitSmtpServerId)}
                 busy={continueWithSmtp.isLoading || abortLimitedCampaign.isLoading}
                 onContinue={(smtpServerId) => continueWithSmtp.mutate({ id: c.id, smtpServerId })}
                 onAbort={() => abortLimitedCampaign.mutate(c.id)}
@@ -1408,8 +1452,8 @@ export default function CampaignsPage() {
             {cliData?.status === 'PAUSED' && cliData.metadata?.pauseReason === 'smtp-limit' && (
               <div className="bg-gray-900 px-4 py-3 border-b border-amber-500/30">
                 <SmtpLimitPanel
+                  campaignId={cliCampaignId}
                   detail={cliData.metadata.pauseDetail || 'This SMTP server reached its send limit.'}
-                  servers={campaignSmtpChoices(smtpFromList, cliData.metadata.limitSmtpServerId)}
                   busy={continueWithSmtp.isLoading || abortLimitedCampaign.isLoading}
                   onContinue={(smtpServerId) => continueWithSmtp.mutate({ id: cliCampaignId, smtpServerId })}
                   onAbort={() => abortLimitedCampaign.mutate(cliCampaignId)}
@@ -1538,8 +1582,8 @@ export default function CampaignsPage() {
                       {campaignDetail.metadata?.pauseReason === 'smtp-limit' && (
                         <div className="mt-3">
                           <SmtpLimitPanel
+                            campaignId={campaignDetail.id}
                             detail={campaignDetail.metadata.pauseDetail || 'This SMTP server reached its send limit.'}
-                            servers={campaignSmtpChoices(smtpFromList, campaignDetail.metadata.limitSmtpServerId)}
                             busy={continueWithSmtp.isLoading || abortLimitedCampaign.isLoading}
                             onContinue={(smtpServerId) => continueWithSmtp.mutate({ id: campaignDetail.id, smtpServerId })}
                             onAbort={() => abortLimitedCampaign.mutate(campaignDetail.id)}

@@ -9,6 +9,7 @@ import { zodErrorMessage } from '../../utils/zod-error';
 import { type BodyFormat } from '../../services/email-body';
 import { findProcessedEmails } from '../../services/campaign-recipients';
 import { CampaignSendError, dispatchCampaignSend } from '../../services/campaign-send';
+import { campaignSmtpUsage } from '../../services/smtp-send-limit';
 
 const attachmentSchema = z.object({
   filename: z.string().min(1),
@@ -200,6 +201,16 @@ export async function getOne(req: AuthenticatedRequest, res: Response) {
     ...progress,
     ...(engagement.get(id) ?? emptyEngagement()),
   });
+}
+
+export async function smtpUsage(req: AuthenticatedRequest, res: Response) {
+  const usage = await campaignSmtpUsage(req.user!.id, req.params.id);
+  if (!usage) {
+    res.status(404).json({ error: 'Campaign not found' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json(usage);
 }
 
 export async function startCampaign(req: AuthenticatedRequest, res: Response) {
