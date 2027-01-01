@@ -1,10 +1,92 @@
 import { prisma } from '../utils/prisma';
 import type { Plan, Prisma } from '@prisma/client';
 
+export type PlanFeatureItem = {
+  key: string;
+  label: string;
+  enabled: boolean;
+};
+
 export type PlanFeatures = {
   inboxIq: 'none' | 'standard' | 'full';
   sparkmailer: boolean;
+  publicFeatures: string[];
+  publicFeatureItems: PlanFeatureItem[];
 };
+
+type PlanFeatureSource = {
+  maxEmailsPerDay: number;
+  maxCampaignsPerDay: number;
+  durationDays: number;
+  inboxIq: PlanFeatures['inboxIq'];
+  sparkmailer?: boolean;
+};
+
+const FEATURE_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/i;
+const MAX_PUBLIC_FEATURES = 24;
+const MAX_FEATURE_LABEL = 120;
+
+export function defaultPublicFeatureItems(plan: PlanFeatureSource): PlanFeatureItem[] {
+  const months = Math.max(1, Math.round(plan.durationDays / 30));
+  const inboxLabel =
+    plan.inboxIq === 'full' ? 'Full InboxIQ access' : plan.inboxIq === 'none' ? 'InboxIQ not included' : 'InboxIQ standard access';
+  return [
+    { key: 'license', label: 'License key access', enabled: true },
+    { key: 'emails', label: `0–${plan.maxEmailsPerDay.toLocaleString('en-US')} emails per day`, enabled: true },
+    { key: 'campaigns', label: `${plan.maxCampaignsPerDay} campaigns per day`, enabled: false },
+    { key: 'duration', label: `Valid for ${months} months`, enabled: true },
+    { key: 'inboxIq', label: inboxLabel, enabled: plan.inboxIq !== 'none' },
+    { key: 'sparkmailer', label: 'SparkMailer campaign sending', enabled: false },
+    { key: 'smtp', label: 'SMTP rotation', enabled: false },
+    { key: 'tracking', label: 'Open, click, and bounce tracking', enabled: false },
+    { key: 'lists', label: 'Lists, leads, and templates', enabled: false },
+    { key: 'support', label: 'Ticket support', enabled: false },
+  ];
+}
+
+export function sanitizePublicFeatureItems(raw: unknown): PlanFeatureItem[] | null {
+  if (!Array.isArray(raw)) return null;
+  const items: PlanFeatureItem[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const value = entry as Record<string, unknown>;
+    const key = typeof value.key === 'string' ? value.key.trim() : '';
+    const label = typeof value.label === 'string' ? value.label.trim().slice(0, MAX_FEATURE_LABEL) : '';
+    if (!FEATURE_KEY_RE.test(key) || !label || seen.has(key)) continue;
+    seen.add(key);
+    items.push({ key, label, enabled: value.enabled !== false });
+    if (items.length >= MAX_PUBLIC_FEATURES) break;
+  }
+  return items;
+}
+
+export function sanitizePublicFeatureLabels(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const label = typeof entry === 'string' ? entry.trim().slice(0, MAX_FEATURE_LABEL) : '';
+    const fingerprint = label.toLowerCase();
+    if (!label || seen.has(fingerprint)) continue;
+    seen.add(fingerprint);
+    labels.push(label);
+    if (labels.length >= MAX_PUBLIC_FEATURES) break;
+  }
+  return labels;
+}
+
+export function itemsFromPublicFeatureLabels(labels: string[]): PlanFeatureItem[] {
+  return labels.map((label, index) => ({
+    key: `custom_${index + 1}`,
+    label,
+    enabled: true,
+  }));
+}
+
+export function enabledPublicFeatureLabels(items: PlanFeatureItem[]): string[] {
+  return items.filter((item) => item.enabled).map((item) => item.label);
+}
 
 export const DEFAULT_PLANS: Array<{
   code: string;
@@ -27,7 +109,12 @@ export const DEFAULT_PLANS: Array<{
     durationDays: 365,
     maxEmailsPerDay: 2000,
     maxCampaignsPerDay: 10,
-    features: { inboxIq: 'standard', sparkmailer: true },
+    features: {
+      inboxIq: 'standard',
+      sparkmailer: true,
+      publicFeatures: [],
+      publicFeatureItems: [],
+    },
     isActive: true,
     sortOrder: 1,
     highlighted: false,
@@ -41,7 +128,12 @@ export const DEFAULT_PLANS: Array<{
     durationDays: 365,
     maxEmailsPerDay: 5000,
     maxCampaignsPerDay: 25,
-    features: { inboxIq: 'full', sparkmailer: true },
+    features: {
+      inboxIq: 'full',
+      sparkmailer: true,
+      publicFeatures: [],
+      publicFeatureItems: [],
+    },
     isActive: true,
     sortOrder: 2,
     highlighted: true,
@@ -55,7 +147,12 @@ export const DEFAULT_PLANS: Array<{
     durationDays: 365,
     maxEmailsPerDay: 10000,
     maxCampaignsPerDay: 50,
-    features: { inboxIq: 'full', sparkmailer: true },
+    features: {
+      inboxIq: 'full',
+      sparkmailer: true,
+      publicFeatures: [],
+      publicFeatureItems: [],
+    },
     isActive: true,
     sortOrder: 3,
     highlighted: false,
@@ -64,12 +161,54 @@ export const DEFAULT_PLANS: Array<{
   },
 ];
 
-export function parsePlanFeatures(raw: Prisma.JsonValue | null | undefined): PlanFeatures {
+export function parsePlanFeatures(
+  raw: Prisma.JsonValue | null | undefined,
+  plan?: PlanFeatureSource
+): PlanFeatures {
   const value = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const inboxIq = value.inboxIq === 'full' || value.inboxIq === 'standard' || value.inboxIq === 'none' ? value.inboxIq : 'standard';
+  const sparkmailer = value.sparkmailer !== false;
+  const source: PlanFeatureSource = plan ?? {
+    maxEmailsPerDay: 0,
+    maxCampaignsPerDay: 0,
+    durationDays: 365,
+    inboxIq,
+    sparkmailer,
+  };
+  const storedItems = sanitizePublicFeatureItems(value.publicFeatureItems);
+  const storedLabels = sanitizePublicFeatureLabels(value.publicFeatures);
+  const publicFeatureItems =
+    storedItems ??
+    (storedLabels ? itemsFromPublicFeatureLabels(storedLabels) : defaultPublicFeatureItems({ ...source, inboxIq, sparkmailer }));
   return {
     inboxIq,
-    sparkmailer: value.sparkmailer !== false,
+    sparkmailer,
+    publicFeatureItems,
+    publicFeatures: enabledPublicFeatureLabels(publicFeatureItems),
+  };
+}
+
+export function mergePlanFeatures(
+  existing: Prisma.JsonValue | null | undefined,
+  patch: {
+    inboxIq?: PlanFeatures['inboxIq'];
+    sparkmailer?: boolean;
+    publicFeatureItems?: PlanFeatureItem[];
+    publicFeatures?: string[];
+  },
+  plan: PlanFeatureSource
+): PlanFeatures {
+  const current = parsePlanFeatures(existing, plan);
+  const inboxIq = patch.inboxIq ?? current.inboxIq;
+  const sparkmailer = patch.sparkmailer ?? current.sparkmailer;
+  const publicFeatureItems =
+    patch.publicFeatureItems ??
+    (patch.publicFeatures ? itemsFromPublicFeatureLabels(patch.publicFeatures) : current.publicFeatureItems);
+  return {
+    inboxIq,
+    sparkmailer,
+    publicFeatureItems,
+    publicFeatures: enabledPublicFeatureLabels(publicFeatureItems),
   };
 }
 
@@ -82,7 +221,12 @@ export function serializePlan(plan: Plan) {
     durationDays: plan.durationDays,
     maxEmailsPerDay: plan.maxEmailsPerDay,
     maxCampaignsPerDay: plan.maxCampaignsPerDay,
-    features: parsePlanFeatures(plan.features),
+    features: parsePlanFeatures(plan.features, {
+      maxEmailsPerDay: plan.maxEmailsPerDay,
+      maxCampaignsPerDay: plan.maxCampaignsPerDay,
+      durationDays: plan.durationDays,
+      inboxIq: parsePlanFeatures(plan.features).inboxIq,
+    }),
     isActive: plan.isActive,
     sortOrder: plan.sortOrder,
     highlighted: plan.highlighted,
@@ -102,7 +246,17 @@ export async function seedDefaultPlans(): Promise<void> {
         durationDays: plan.durationDays,
         maxEmailsPerDay: plan.maxEmailsPerDay,
         maxCampaignsPerDay: plan.maxCampaignsPerDay,
-        features: plan.features,
+        features: {
+          inboxIq: plan.features.inboxIq,
+          sparkmailer: plan.features.sparkmailer,
+          publicFeatureItems: defaultPublicFeatureItems({
+            maxEmailsPerDay: plan.maxEmailsPerDay,
+            maxCampaignsPerDay: plan.maxCampaignsPerDay,
+            durationDays: plan.durationDays,
+            inboxIq: plan.features.inboxIq,
+            sparkmailer: plan.features.sparkmailer,
+          }),
+        },
         isActive: plan.isActive,
         sortOrder: plan.sortOrder,
         highlighted: plan.highlighted,
@@ -181,7 +335,14 @@ export async function entitlementsForUser(userId: string) {
     },
   });
   const plan = user?.plan ?? user?.license?.plan ?? null;
-  const planFeatures = plan ? parsePlanFeatures(plan.features) : { inboxIq: 'none' as const, sparkmailer: false };
+  const planFeatures = plan
+    ? parsePlanFeatures(plan.features, {
+        maxEmailsPerDay: plan.maxEmailsPerDay,
+        maxCampaignsPerDay: plan.maxCampaignsPerDay,
+        durationDays: plan.durationDays,
+        inboxIq: 'standard',
+      })
+    : { inboxIq: 'none' as const, sparkmailer: false, publicFeatures: [] as string[], publicFeatureItems: [] };
   const override = normalizeInboxIq(user?.inboxIqOverride);
   return {
     plan: plan ? serializePlan(plan) : null,

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import Icon from '../components/Icon';
 import { api } from '../services/api';
+import { resolvePublicFeatures } from '../lib/planFeatures';
 
 const TYPING_LINES = [
   '> smtp.rotate() // health-weighted',
@@ -122,7 +123,8 @@ type PublicPlan = {
   highlighted: boolean;
   maxEmailsPerDay: number;
   durationDays: number;
-  features: { inboxIq: string };
+  maxCampaignsPerDay?: number;
+  features: { inboxIq: string; publicFeatures?: string[] };
   description: string | null;
 };
 
@@ -239,12 +241,12 @@ export default function HomePage() {
           </p>
           <div className="grid md:grid-cols-3 gap-6 lg:gap-8">
             {plans.map((plan) => {
-              const features = [
-                'License key access',
-                `0–${plan.maxEmailsPerDay.toLocaleString()} emails per day`,
-                `Valid for ${Math.round(plan.durationDays / 30)} months`,
-                plan.features.inboxIq === 'full' ? 'Full InboxIQ access' : 'InboxIQ standard access',
-              ];
+              const features = resolvePublicFeatures(plan.features, {
+                maxEmailsPerDay: plan.maxEmailsPerDay,
+                maxCampaignsPerDay: plan.maxCampaignsPerDay ?? 0,
+                durationDays: plan.durationDays,
+                inboxIq: plan.features.inboxIq,
+              });
               return (
               <div
                 key={plan.code}

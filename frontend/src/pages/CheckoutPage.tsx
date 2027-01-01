@@ -5,6 +5,7 @@ import { api, apiErrorMessage } from '../services/api';
 import { useAuthStore } from '../context/authStore';
 import Icon from '../components/Icon';
 import CurrencyIcon from '../components/CurrencyIcon';
+import { resolvePublicFeatures } from '../lib/planFeatures';
 
 type Plan = {
   id: string;
@@ -16,7 +17,7 @@ type Plan = {
   maxCampaignsPerDay: number;
   billingLabel: string;
   description: string | null;
-  features: { inboxIq: string; sparkmailer: boolean };
+  features: { inboxIq: string; sparkmailer: boolean; publicFeatures?: string[] };
 };
 
 type Method = { id: string; code: string; name: string; network: string; decimals: number };
@@ -241,7 +242,19 @@ export default function CheckoutPage() {
             <div>
               <p className="text-neutral-500 text-sm">Selected plan</p>
               <p className="text-xl font-semibold">{plan.name} · ${plan.priceUsd} <span className="text-sm text-neutral-500">{plan.billingLabel}</span></p>
-              <p className="text-sm text-neutral-400 mt-1">{plan.maxEmailsPerDay.toLocaleString()} emails/day · InboxIQ {plan.features.inboxIq}</p>
+              <ul className="mt-3 space-y-1.5">
+                {resolvePublicFeatures(plan.features, {
+                  maxEmailsPerDay: plan.maxEmailsPerDay,
+                  maxCampaignsPerDay: plan.maxCampaignsPerDay,
+                  durationDays: plan.durationDays,
+                  inboxIq: plan.features.inboxIq,
+                }).map((item) => (
+                  <li key={item} className="flex items-start gap-2 text-sm text-neutral-400">
+                    <Icon name="check_circle" size={16} className="text-primary-500/80 shrink-0 mt-0.5" />
+                    {item}
+                  </li>
+                ))}
+              </ul>
             </div>
             <div>
               <label className="tactical-label mb-1.5 normal-case text-neutral-400">Email</label>

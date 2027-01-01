@@ -4,7 +4,14 @@ import { prisma } from '../../utils/prisma';
 import { encrypt } from '../../utils/crypto';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import { getPaymentSettings, activatePaidInvoice, verifyInvoicePayment } from '../../services/billing.service';
-import { applyPlanLimitsToSubscribers, serializePlan } from '../../services/plan.service';
+import {
+  applyPlanLimitsToSubscribers,
+  defaultPublicFeatureItems,
+  mergePlanFeatures,
+  sanitizePublicFeatureItems,
+  sanitizePublicFeatureLabels,
+  serializePlan,
+} from '../../services/plan.service';
 import { assignPlanToUser, updateUserAccess } from '../../services/subscription-admin.service';
 import { parseWalletQrDataUrl } from '../../utils/wallet-qr';
 
@@ -100,6 +107,12 @@ const settingsSchema = z.object({
   rateSource: z.string().trim().min(2).max(40).optional(),
 });
 
+const planFeatureItemSchema = z.object({
+  key: z.string().trim().min(1).max(40),
+  label: z.string().trim().min(1).max(120),
+  enabled: z.boolean(),
+});
+
 const planUpdateSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
   priceUsd: z.coerce.number().positive().optional(),
@@ -111,6 +124,9 @@ const planUpdateSchema = z.object({
   billingLabel: z.string().trim().max(40).optional(),
   description: z.string().trim().max(300).optional().nullable(),
   inboxIq: z.enum(['none', 'standard', 'full']).optional(),
+  sparkmailer: z.boolean().optional(),
+  publicFeatureItems: z.array(planFeatureItemSchema).max(24).optional(),
+  publicFeatures: z.array(z.string().trim().min(1).max(120)).max(24).optional(),
   sortOrder: z.coerce.number().int().optional(),
   applyLimitsToUsers: z.boolean().optional(),
 });
@@ -123,6 +139,9 @@ const planCreateSchema = z.object({
   maxEmailsPerDay: z.coerce.number().int().min(1).max(1000000),
   maxCampaignsPerDay: z.coerce.number().int().min(1).max(1000),
   inboxIq: z.enum(['none', 'standard', 'full']).default('standard'),
+  sparkmailer: z.boolean().optional(),
+  publicFeatureItems: z.array(planFeatureItemSchema).max(24).optional(),
+  publicFeatures: z.array(z.string().trim().min(1).max(120)).max(24).optional(),
   isActive: z.boolean().optional(),
   highlighted: z.boolean().optional(),
   billingLabel: z.string().trim().max(40).optional(),
@@ -161,10 +180,33 @@ export async function updateAdminPlan(req: AuthenticatedRequest, res: Response) 
     res.status(404).json({ error: 'Plan not found' });
     return;
   }
-  const features =
-    parsed.data.inboxIq != null
-      ? { ...(typeof existing.features === 'object' && existing.features && !Array.isArray(existing.features) ? existing.features : {}), inboxIq: parsed.data.inboxIq }
-      : undefined;
+  const nextPlanSource = {
+    maxEmailsPerDay: parsed.data.maxEmailsPerDay ?? existing.maxEmailsPerDay,
+    maxCampaignsPerDay: parsed.data.maxCampaignsPerDay ?? existing.maxCampaignsPerDay,
+    durationDays: parsed.data.durationDays ?? existing.durationDays,
+    inboxIq: parsed.data.inboxIq ?? 'standard',
+  };
+  const shouldUpdateFeatures =
+    parsed.data.inboxIq != null ||
+    parsed.data.sparkmailer != null ||
+    parsed.data.publicFeatureItems != null ||
+    parsed.data.publicFeatures != null;
+  const features = shouldUpdateFeatures
+    ? mergePlanFeatures(
+        existing.features,
+        {
+          inboxIq: parsed.data.inboxIq,
+          sparkmailer: parsed.data.sparkmailer,
+          publicFeatureItems: parsed.data.publicFeatureItems
+            ? sanitizePublicFeatureItems(parsed.data.publicFeatureItems) ?? []
+            : undefined,
+          publicFeatures: parsed.data.publicFeatures
+            ? sanitizePublicFeatureLabels(parsed.data.publicFeatures) ?? []
+            : undefined,
+        },
+        nextPlanSource
+      )
+    : undefined;
   const plan = await prisma.plan.update({
     where: { id: existing.id },
     data: {
@@ -206,7 +248,34 @@ export async function createAdminPlan(req: AuthenticatedRequest, res: Response) 
       durationDays: parsed.data.durationDays,
       maxEmailsPerDay: parsed.data.maxEmailsPerDay,
       maxCampaignsPerDay: parsed.data.maxCampaignsPerDay,
-      features: { inboxIq: parsed.data.inboxIq, sparkmailer: true },
+      features: mergePlanFeatures(
+        null,
+        {
+          inboxIq: parsed.data.inboxIq,
+          sparkmailer: parsed.data.sparkmailer ?? true,
+          publicFeatureItems: parsed.data.publicFeatureItems
+            ? sanitizePublicFeatureItems(parsed.data.publicFeatureItems) ?? []
+            : parsed.data.publicFeatures
+              ? undefined
+              : defaultPublicFeatureItems({
+                  maxEmailsPerDay: parsed.data.maxEmailsPerDay,
+                  maxCampaignsPerDay: parsed.data.maxCampaignsPerDay,
+                  durationDays: parsed.data.durationDays,
+                  inboxIq: parsed.data.inboxIq,
+                  sparkmailer: parsed.data.sparkmailer ?? true,
+                }),
+          publicFeatures: parsed.data.publicFeatures
+            ? sanitizePublicFeatureLabels(parsed.data.publicFeatures) ?? []
+            : undefined,
+        },
+        {
+          maxEmailsPerDay: parsed.data.maxEmailsPerDay,
+          maxCampaignsPerDay: parsed.data.maxCampaignsPerDay,
+          durationDays: parsed.data.durationDays,
+          inboxIq: parsed.data.inboxIq,
+          sparkmailer: parsed.data.sparkmailer ?? true,
+        }
+      ),
       isActive: parsed.data.isActive ?? true,
       highlighted: parsed.data.highlighted ?? false,
       billingLabel: parsed.data.billingLabel ?? 'one-time',
