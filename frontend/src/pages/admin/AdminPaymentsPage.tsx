@@ -7,7 +7,7 @@ import CurrencyIcon from '../../components/CurrencyIcon';
 import { ScrollableListRegion } from '../../components/ScrollableListRegion';
 import { CURRENCY_PRESETS } from '../../lib/currencyPresets';
 
-type Wallet = { id: string; address: string; label: string | null; enabled: boolean };
+type Wallet = { id: string; address: string; label: string | null; qrImageData: string | null; enabled: boolean };
 type Currency = {
   id: string;
   code: string;
@@ -65,6 +65,15 @@ const emptyCurrency = {
   coingeckoId: '',
   enabled: false,
 };
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error ?? new Error('Could not read image'));
+    reader.readAsDataURL(file);
+  });
+}
 
 async function postCurrency(payload: Record<string, unknown>) {
   try {
@@ -142,6 +151,22 @@ export default function AdminPaymentsPage() {
   const updateWallet = useMutation(
     ({ id, data }: { id: string; data: Record<string, unknown> }) => api.patch(`/admin/payments/wallets/${id}`, data),
     { onSuccess: () => { setError(''); invalidate(); }, onError: (err) => setError(apiErrorMessage(err, 'Could not update wallet')) }
+  );
+  const uploadWalletQr = useMutation(
+    async ({ id, file }: { id: string; file: File }) => {
+      if (!file.type.startsWith('image/')) throw new Error('Upload a PNG, JPEG, WEBP, or GIF QR code');
+      if (file.size > 1_500_000) throw new Error('QR code image must be 1.5 MB or smaller');
+      const dataUrl = await readFileAsDataUrl(file);
+      return api.post(`/admin/payments/wallets/${id}/qr`, { dataUrl });
+    },
+    {
+      onSuccess: () => { setError(''); invalidate(); },
+      onError: (err) => setError((err as { response?: unknown }).response ? apiErrorMessage(err, 'Could not upload QR code') : err instanceof Error ? err.message : 'Could not upload QR code'),
+    }
+  );
+  const deleteWalletQr = useMutation(
+    (id: string) => api.delete(`/admin/payments/wallets/${id}/qr`),
+    { onSuccess: () => { setError(''); invalidate(); }, onError: (err) => setError(apiErrorMessage(err, 'Could not remove QR code')) }
   );
   const invoiceAction = useMutation(
     ({ id, action }: { id: string; action: 'retry' | 'confirm' | 'reject' }) => api.post(`/admin/payments/invoices/${id}/${action}`),
@@ -275,22 +300,65 @@ export default function AdminPaymentsPage() {
                     }}
                   />
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-3">
                   {currency.wallets.map((wallet) => (
-                    <div key={wallet.id} className="flex flex-wrap items-center gap-2">
-                      <input
-                        className="tactical-input flex-1 font-mono text-sm"
-                        defaultValue={wallet.address}
-                        onBlur={(e) => updateWallet.mutate({ id: wallet.id, data: { address: e.target.value } })}
-                      />
-                      <label className="text-xs text-neutral-400 flex items-center gap-1">
+                    <div key={wallet.id} className="rounded-xl border border-white/[0.06] p-3 space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
                         <input
-                          type="checkbox"
-                          checked={wallet.enabled}
-                          onChange={(e) => updateWallet.mutate({ id: wallet.id, data: { enabled: e.target.checked } })}
+                          className="tactical-input flex-1 font-mono text-sm"
+                          defaultValue={wallet.address}
+                          onBlur={(e) => updateWallet.mutate({ id: wallet.id, data: { address: e.target.value } })}
                         />
-                        On
-                      </label>
+                        <label className="text-xs text-neutral-400 flex items-center gap-1">
+                          <input
+                            type="checkbox"
+                            checked={wallet.enabled}
+                            onChange={(e) => updateWallet.mutate({ id: wallet.id, data: { enabled: e.target.checked } })}
+                          />
+                          On
+                        </label>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {wallet.qrImageData ? (
+                          <img
+                            src={wallet.qrImageData}
+                            alt={`${currency.code} wallet QR code`}
+                            className="h-24 w-24 rounded-lg bg-white object-contain p-1"
+                          />
+                        ) : (
+                          <div className="h-24 w-24 rounded-lg border border-dashed border-white/15 flex items-center justify-center text-neutral-500">
+                            <Icon name="qr_code_2" size={28} />
+                          </div>
+                        )}
+                        <div className="space-y-2">
+                          <p className="text-xs text-neutral-500">QR code for this wallet address, shown on the payment page.</p>
+                          <div className="flex flex-wrap gap-2">
+                            <label className="tactical-btn-ghost text-sm cursor-pointer inline-flex items-center gap-1.5">
+                              <Icon name="upload" size={16} />
+                              {wallet.qrImageData ? 'Replace QR' : 'Upload QR'}
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp,image/gif"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (file) uploadWalletQr.mutate({ id: wallet.id, file });
+                                }}
+                              />
+                            </label>
+                            {wallet.qrImageData && (
+                              <button
+                                type="button"
+                                className="tactical-btn-ghost text-sm text-red-400"
+                                onClick={() => deleteWalletQr.mutate(wallet.id)}
+                              >
+                                Remove QR
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   ))}
                   <div className="flex flex-col sm:flex-row gap-2">

@@ -55,6 +55,8 @@ router.delete('/payments/currencies/:id', adminBillingController.deleteCurrency)
 router.post('/payments/wallets', adminBillingController.createWallet);
 router.patch('/payments/wallets/:id', adminBillingController.updateWallet);
 router.delete('/payments/wallets/:id', adminBillingController.deleteWallet);
+router.post('/payments/wallets/:id/qr', adminBillingController.uploadWalletQr);
+router.delete('/payments/wallets/:id/qr', adminBillingController.deleteWalletQr);
 router.get('/payments/settings', adminBillingController.getAdminPaymentSettings);
 router.put('/payments/settings', adminBillingController.updateAdminPaymentSettings);
 router.get('/payments/invoices', adminBillingController.listInvoices);

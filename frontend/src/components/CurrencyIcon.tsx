@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 type CurrencyIconProps = {
   code: string;
   network?: string;
@@ -5,27 +7,93 @@ type CurrencyIconProps = {
   className?: string;
 };
 
-const STYLES: Record<string, { bg: string; fg: string; label: string }> = {
-  BTC: { bg: '#f7931a', fg: '#fff', label: '₿' },
-  ETH: { bg: '#627eea', fg: '#fff', label: 'Ξ' },
-  USDT: { bg: '#26a17b', fg: '#fff', label: '₮' },
-  LTC: { bg: '#345d9d', fg: '#fff', label: 'Ł' },
-  TRX: { bg: '#ef0027', fg: '#fff', label: 'T' },
-  BNB: { bg: '#f3ba2f', fg: '#111', label: 'B' },
-  USDC: { bg: '#2775ca', fg: '#fff', label: '$' },
+const ICON_ALIASES: Record<string, string> = {
+  BTC: 'btc',
+  ETH: 'eth',
+  USDT: 'usdt',
+  USDC: 'usdc',
+  LTC: 'ltc',
+  TRX: 'trx',
+  BNB: 'bnb',
+  SOL: 'sol',
+  XRP: 'xrp',
+  DOGE: 'doge',
+  MATIC: 'matic',
+  POL: 'matic',
+  DAI: 'dai',
+  ADA: 'ada',
+  DOT: 'dot',
+  AVAX: 'avax',
 };
 
-export default function CurrencyIcon({ code, network, size = 28, className = '' }: CurrencyIconProps) {
+const NETWORK_ICONS: Record<string, string> = {
+  BTC: 'btc',
+  ETH: 'eth',
+  ERC20: 'eth',
+  ERC: 'eth',
+  LTC: 'ltc',
+  TRX: 'trx',
+  TRC20: 'trx',
+  TRC: 'trx',
+  BNB: 'bnb',
+  BEP20: 'bnb',
+  BSC: 'bnb',
+  SOL: 'sol',
+  MATIC: 'matic',
+  POLYGON: 'matic',
+  AVAX: 'avax',
+};
+
+function iconFile(code: string): string {
   const key = code.trim().toUpperCase();
-  const style = STYLES[key] ?? { bg: '#262626', fg: '#e5e5e5', label: key.slice(0, 1) || '?' };
+  return ICON_ALIASES[key] ?? key.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function networkFile(network?: string): string | null {
+  if (!network) return null;
+  return NETWORK_ICONS[network.trim().toUpperCase()] ?? null;
+}
+
+export default function CurrencyIcon({ code, network, size = 28, className = '' }: CurrencyIconProps) {
+  const coin = iconFile(code);
+  const chain = networkFile(network);
+  const showBadge = Boolean(chain && chain !== coin);
+  const preferredSrc = `/crypto/${coin || 'generic'}.svg`;
+  const [coinSrc, setCoinSrc] = useState(preferredSrc);
+  const badgeSize = Math.max(10, Math.round(size * 0.42));
+  const title = network ? `${code.trim().toUpperCase()} · ${network}` : code.trim().toUpperCase();
+
+  useEffect(() => {
+    setCoinSrc(preferredSrc);
+  }, [preferredSrc]);
+
   return (
     <span
-      className={`inline-flex items-center justify-center rounded-full font-semibold shadow-tactical-glow ${className}`}
-      style={{ width: size, height: size, background: style.bg, color: style.fg, fontSize: Math.max(12, size * 0.46) }}
-      title={network ? `${key} · ${network}` : key}
-      aria-hidden
+      className={`relative inline-flex shrink-0 items-center justify-center ${className}`}
+      style={{ width: size, height: size }}
+      title={title}
     >
-      {style.label}
+      <img
+        src={coinSrc}
+        alt=""
+        width={size}
+        height={size}
+        className="rounded-full object-contain"
+        style={{ width: size, height: size }}
+        onError={() => {
+          if (coinSrc !== '/crypto/generic.svg') setCoinSrc('/crypto/generic.svg');
+        }}
+      />
+      {showBadge && chain && (
+        <img
+          src={`/crypto/${chain}.svg`}
+          alt=""
+          width={badgeSize}
+          height={badgeSize}
+          className="absolute -bottom-0.5 -right-0.5 rounded-full object-contain ring-2 ring-black"
+          style={{ width: badgeSize, height: badgeSize }}
+        />
+      )}
     </span>
   );
 }

@@ -119,11 +119,13 @@ function invoicePublic(invoice: {
   reviewNote: string | null;
   plan: { code: string; name: string };
   currency: { code: string; name: string; network: string; decimals: number; minConfirmations: number };
+  wallet?: { qrImageData: string | null } | null;
 }) {
   return {
     id: invoice.id,
     status: invoice.status,
     walletAddress: invoice.walletAddress,
+    qrImageData: invoice.wallet?.qrImageData ?? null,
     cryptoAmount: invoice.cryptoAmount,
     priceUsd: Number(invoice.priceUsd),
     rateUsd: invoice.rateUsd,
@@ -140,6 +142,7 @@ function invoicePublic(invoice: {
 const invoiceInclude = {
   plan: { select: { code: true, name: true } },
   currency: { select: { code: true, name: true, network: true, decimals: true, minConfirmations: true } },
+  wallet: { select: { qrImageData: true } },
 } as const;
 
 export async function getInvoiceForUser(invoiceId: string, userId: string) {
@@ -398,7 +401,11 @@ export async function verifyInvoicePayment(invoiceId: string) {
   });
   if (!invoice) throw Object.assign(new Error('Invoice not found'), { status: 404 });
   if (invoice.status === 'PAID') {
-    return { invoice: invoicePublic({ ...invoice, plan: invoice.plan, currency: invoice.currency }), activated: true };
+    const paid = await prisma.cryptoInvoice.findUniqueOrThrow({
+      where: { id: invoice.id },
+      include: invoiceInclude,
+    });
+    return { invoice: invoicePublic(paid), activated: true };
   }
   if (!invoice.txHash) {
     throw Object.assign(new Error('No transaction hash submitted yet'), { status: 400 });

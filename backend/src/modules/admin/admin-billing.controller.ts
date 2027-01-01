@@ -6,6 +6,7 @@ import type { AuthenticatedRequest } from '../../middleware/types';
 import { getPaymentSettings, activatePaidInvoice, verifyInvoicePayment } from '../../services/billing.service';
 import { applyPlanLimitsToSubscribers, serializePlan } from '../../services/plan.service';
 import { assignPlanToUser, updateUserAccess } from '../../services/subscription-admin.service';
+import { parseWalletQrDataUrl } from '../../utils/wallet-qr';
 
 function formatZodError(err: z.ZodError): string {
   const first = err.errors[0];
@@ -30,7 +31,7 @@ function publicCurrency(currency: {
   coingeckoId: string | null;
   enabled: boolean;
   sortOrder: number;
-  wallets?: Array<{ id: string; address: string; label: string | null; enabled: boolean }>;
+  wallets?: Array<{ id: string; address: string; label: string | null; qrImageData?: string | null; enabled: boolean }>;
 }) {
   return {
     id: currency.id,
@@ -46,7 +47,13 @@ function publicCurrency(currency: {
     coingeckoId: currency.coingeckoId,
     enabled: currency.enabled,
     sortOrder: currency.sortOrder,
-    wallets: currency.wallets ?? [],
+    wallets: (currency.wallets ?? []).map((wallet) => ({
+      id: wallet.id,
+      address: wallet.address,
+      label: wallet.label,
+      qrImageData: wallet.qrImageData ?? null,
+      enabled: wallet.enabled,
+    })),
   };
 }
 
@@ -468,6 +475,50 @@ export async function deleteWallet(req: AuthenticatedRequest, res: Response) {
   }
   await prisma.cryptoWallet.delete({ where: { id: existing.id } });
   res.json({ success: true });
+}
+
+export async function uploadWalletQr(req: AuthenticatedRequest, res: Response) {
+  const existing = await prisma.cryptoWallet.findUnique({ where: { id: req.params.id } });
+  if (!existing) {
+    res.status(404).json({ error: 'Wallet not found' });
+    return;
+  }
+  try {
+    const qrImageData = parseWalletQrDataUrl(req.body?.dataUrl ?? req.body?.qrImageData);
+    const wallet = await prisma.cryptoWallet.update({
+      where: { id: existing.id },
+      data: { qrImageData },
+    });
+    res.json({
+      id: wallet.id,
+      address: wallet.address,
+      label: wallet.label,
+      qrImageData: wallet.qrImageData,
+      enabled: wallet.enabled,
+    });
+  } catch (err) {
+    const status = typeof err === 'object' && err && 'status' in err ? Number((err as { status: number }).status) : 500;
+    res.status(status || 500).json({ error: err instanceof Error ? err.message : 'Could not save QR code' });
+  }
+}
+
+export async function deleteWalletQr(req: AuthenticatedRequest, res: Response) {
+  const existing = await prisma.cryptoWallet.findUnique({ where: { id: req.params.id } });
+  if (!existing) {
+    res.status(404).json({ error: 'Wallet not found' });
+    return;
+  }
+  const wallet = await prisma.cryptoWallet.update({
+    where: { id: existing.id },
+    data: { qrImageData: null },
+  });
+  res.json({
+    id: wallet.id,
+    address: wallet.address,
+    label: wallet.label,
+    qrImageData: wallet.qrImageData,
+    enabled: wallet.enabled,
+  });
 }
 
 export async function getAdminPaymentSettings(_req: AuthenticatedRequest, res: Response) {

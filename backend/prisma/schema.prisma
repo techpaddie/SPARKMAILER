@@ -593,6 +593,8 @@ model CryptoWallet {
   currency    CryptoCurrency @relation(fields: [currencyId], references: [id], onDelete: Cascade)
   address     String
   label       String?
+  /// Admin-uploaded QR image of this wallet address, stored as a data URL
+  qrImageData String?
   enabled     Boolean        @default(true)
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt

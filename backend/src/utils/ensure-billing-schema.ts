@@ -87,6 +87,7 @@ export async function ensureBillingSchema(): Promise<void> {
       "currencyId" TEXT NOT NULL,
       "address" TEXT NOT NULL,
       "label" TEXT,
+      "qrImageData" TEXT,
       "enabled" BOOLEAN NOT NULL DEFAULT true,
       "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -95,6 +96,7 @@ export async function ensureBillingSchema(): Promise<void> {
   `);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "CryptoWallet_currencyId_idx" ON "CryptoWallet"("currencyId")`);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "CryptoWallet_enabled_idx" ON "CryptoWallet"("enabled")`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE "CryptoWallet" ADD COLUMN IF NOT EXISTS "qrImageData" TEXT`);
 
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS "PaymentSettings" (

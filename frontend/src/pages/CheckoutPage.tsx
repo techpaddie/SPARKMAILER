@@ -25,6 +25,7 @@ type Invoice = {
   id: string;
   status: string;
   walletAddress: string;
+  qrImageData: string | null;
   cryptoAmount: string;
   priceUsd: number;
   expiresAt: string;
@@ -172,6 +173,16 @@ export default function CheckoutPage() {
               </div>
               <div>
                 <p className="text-neutral-500 text-sm">Wallet address</p>
+                {invoice.qrImageData && (
+                  <div className="mt-3 mb-3 flex flex-col items-center gap-2">
+                    <img
+                      src={invoice.qrImageData}
+                      alt={`${invoice.currency.code} wallet QR code`}
+                      className="h-48 w-48 rounded-xl bg-white object-contain p-2 shadow-lg"
+                    />
+                    <p className="text-xs text-neutral-500">Scan this QR code to pay</p>
+                  </div>
+                )}
                 <div className="flex items-start gap-2">
                   <p className="font-mono text-sm break-all text-neutral-100">{invoice.walletAddress}</p>
                   <button type="button" className="text-neutral-500 hover:text-neutral-200 shrink-0" onClick={() => void copy(invoice.walletAddress, 'address')}>

@@ -1,0 +1,1 @@
+ALTER TABLE "CryptoWallet" ADD COLUMN IF NOT EXISTS "qrImageData" TEXT;
