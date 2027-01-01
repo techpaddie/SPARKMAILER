@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useAuthStore } from '../context/authStore';
-import { refreshStoredAccessToken } from '../services/api';
+import { api, refreshStoredAccessToken } from '../services/api';
 import { endExpiredSession, jwtExpiryMs } from '../utils/session';
 
 const CHECK_MS = 15_000;
@@ -71,6 +71,11 @@ export default function SessionGuard() {
       window.removeEventListener('focus', onVisible);
     };
   }, [hasHydrated, userAccess, userRefresh, adminAccess, adminRefresh]);
+
+  useEffect(() => {
+    if (!hasHydrated || !userAccess) return;
+    void api.post('/auth/sso').catch(() => undefined);
+  }, [hasHydrated, userAccess]);
 
   return null;
 }

@@ -28,6 +28,8 @@ const envSchema = z.object({
     }),
   // Public site URL used in notification emails. Example: https://sparkmailr.app
   PUBLIC_BASE_URL: z.string().optional(),
+  // Cookie Domain for SparkMailer/InboxIQ SSO. Example: .sparkmailr.app
+  SSO_COOKIE_DOMAIN: z.string().optional(),
   // Host that serves /unsubscribe and /track. Use the API origin so pixels and links hit this server.
   // Example: https://api.sparkmailr.app
   TRACKING_BASE_URL: z.string().optional(),

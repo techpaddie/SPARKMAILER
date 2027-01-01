@@ -9,6 +9,9 @@ router.post('/activate', authIpLimiter, authIdentityLimiter, authController.acti
 router.post('/login', authIpLimiter, authIdentityLimiter, authController.login);
 router.post('/admin/login', authIpLimiter, authIdentityLimiter, authController.adminLogin);
 router.post('/refresh', refreshLimiter, authController.refresh);
+router.post('/sso', authMiddleware, authController.issueSso);
+router.post('/sso/verify', authController.verifySso);
+router.post('/logout', authController.logout);
 
 router.get('/me', authMiddleware, authController.me);
 router.patch('/me', authMiddleware, authController.updateMe);

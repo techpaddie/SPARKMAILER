@@ -23,51 +23,18 @@ export async function licenseValidationMiddleware(
     return next();
   }
 
-  if (!user.licenseId) {
-    res.status(403).json({ error: 'No active license' });
-    return;
-  }
-
   try {
-    const license = await prisma.license.findUnique({
-      where: { id: user.licenseId },
-    });
-
-    if (!license) {
-      res.status(403).json({ error: 'License not found' });
-      return;
-    }
-
-    if (license.status === 'REVOKED' || license.status === 'SUSPENDED') {
-      res.status(403).json({
-        error: `License is ${license.status.toLowerCase()}`,
-        code: 'LICENSE_INACTIVE',
-      });
-      return;
-    }
-
-    if (license.expiresAt < new Date()) {
-      await prisma.license.update({
-        where: { id: license.id },
-        data: { status: 'EXPIRED' },
-      });
-      res.status(403).json({
-        error: 'License has expired',
-        code: 'LICENSE_EXPIRED',
-      });
-      return;
-    }
-
     const clientIp = (req.ip || req.socket.remoteAddress || '').replace('::ffff:', '');
-    if (license.allowedIps.length > 0 && !license.allowedIps.includes(clientIp)) {
-      res.status(403).json({
-        error: 'IP address not allowed',
-        code: 'IP_RESTRICTED',
-      });
+    const check = await licenseService.assertActiveUserLicense(user, clientIp);
+    if (!check.ok) {
+      res.status(check.status).json({ error: check.error, code: check.code });
       return;
     }
 
-    (req as AuthenticatedRequest & { license: typeof license }).license = license;
+    const license = user.licenseId
+      ? await prisma.license.findUnique({ where: { id: user.licenseId } })
+      : null;
+    if (license) (req as AuthenticatedRequest & { license: typeof license }).license = license;
     next();
   } catch (err) {
     next(err);

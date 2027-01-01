@@ -2,13 +2,12 @@ import { Router } from 'express';
 import multer from 'multer';
 import * as listsController from './lists.controller';
 import { authMiddleware } from '../../middleware/auth.middleware';
+import { licenseValidationMiddleware } from '../../middleware/license.middleware';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
-// Lists (leads) are available to any authenticated user, even if the license is expired,
-// so we only require authentication here (no licenseValidationMiddleware).
-router.use(authMiddleware);
+router.use(authMiddleware, licenseValidationMiddleware);
 
 router.get('/', listsController.list);
 router.get('/:id', listsController.getOne);

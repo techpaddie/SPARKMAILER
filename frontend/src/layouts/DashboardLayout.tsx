@@ -6,7 +6,7 @@ import { useAuthStore } from '../context/authStore';
 import SidebarNavLink from '../components/SidebarNavLink';
 import Icon from '../components/Icon';
 import { ADMIN_IMPERSONATION_RESTORE_KEY } from '../constants';
-import { api } from '../services/api';
+import { api, clearSsoCookie } from '../services/api';
 
 function getImpersonationRestore(): {
   accessToken: string;
@@ -65,8 +65,10 @@ export default function DashboardLayout() {
   }, [mobileOpen]);
 
   const handleLogout = () => {
-    logout('user');
-    navigate('/login');
+    void clearSsoCookie().finally(() => {
+      logout('user');
+      navigate('/login');
+    });
   };
 
   const handleExitImpersonation = () => {
@@ -137,8 +139,10 @@ export default function DashboardLayout() {
 
     const id = window.setInterval(() => {
       if (Date.now() - lastActivityRef.current >= INACTIVITY_LOGOUT_MS) {
-        logout('user');
-        navigate('/login', { replace: true });
+        void clearSsoCookie().finally(() => {
+          logout('user');
+          navigate('/login', { replace: true });
+        });
       }
     }, 30000);
 

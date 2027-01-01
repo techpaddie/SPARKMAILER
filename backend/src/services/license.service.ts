@@ -230,4 +230,43 @@ export const licenseService = {
       campaignsUsed: usage.campaignsRun,
     };
   },
+
+  async assertActiveUserLicense(
+    user: { role: string; licenseId: string | null },
+    clientIp?: string,
+  ): Promise<{ ok: true } | { ok: false; status: number; error: string; code: string }> {
+    if (user.role === 'ADMIN') return { ok: true };
+    if (!user.licenseId) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'An active license is required. Activate a license to use SparkMailer and InboxIQ.',
+        code: 'LICENSE_REQUIRED',
+      };
+    }
+
+    const license = await prisma.license.findUnique({ where: { id: user.licenseId } });
+    if (!license) {
+      return { ok: false, status: 403, error: 'License not found', code: 'LICENSE_REQUIRED' };
+    }
+    if (license.status === 'REVOKED' || license.status === 'SUSPENDED') {
+      return {
+        ok: false,
+        status: 403,
+        error: `License is ${license.status.toLowerCase()}`,
+        code: 'LICENSE_INACTIVE',
+      };
+    }
+    if (license.expiresAt < new Date()) {
+      await prisma.license.update({
+        where: { id: license.id },
+        data: { status: 'EXPIRED' as LicenseStatus },
+      });
+      return { ok: false, status: 403, error: 'License has expired', code: 'LICENSE_EXPIRED' };
+    }
+    if (clientIp && license.allowedIps.length > 0 && !license.allowedIps.includes(clientIp)) {
+      return { ok: false, status: 403, error: 'IP address not allowed', code: 'IP_RESTRICTED' };
+    }
+    return { ok: true };
+  },
 };

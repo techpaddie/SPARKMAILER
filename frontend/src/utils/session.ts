@@ -29,6 +29,9 @@ export function endExpiredSession(scope: 'user' | 'admin') {
   const path = window.location.pathname;
   const onAdmin = path.startsWith('/admin');
   const activeScope = onAdmin ? 'admin' : 'user';
+  if (scope === 'user') {
+    void import('../services/api').then(({ clearSsoCookie }) => clearSsoCookie());
+  }
   useAuthStore.getState().logout(scope);
   if (scope !== activeScope) return;
   const loginPath = scope === 'admin' ? '/admin/login' : '/login';

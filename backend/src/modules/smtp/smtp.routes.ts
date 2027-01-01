@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import * as smtpController from './smtp.controller';
 import { authMiddleware } from '../../middleware/auth.middleware';
+import { licenseValidationMiddleware } from '../../middleware/license.middleware';
 
 const router = Router();
 
-router.use(authMiddleware);
+router.use(authMiddleware, licenseValidationMiddleware);
 
 router.post('/test-stream', smtpController.testStream);
 router.patch('/limit-mode', smtpController.updateLimitMode);

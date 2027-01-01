@@ -10,6 +10,14 @@ export const api = axios.create({
   withCredentials: true,
 });
 
+export async function clearSsoCookie() {
+  try {
+    await api.post('/auth/logout');
+  } catch {
+    // Cookie clearing is best-effort; local tokens are still dropped.
+  }
+}
+
 function getToken(): string | null {
   if (typeof window === 'undefined') return null;
   const isAdmin = window.location.pathname.startsWith('/admin');

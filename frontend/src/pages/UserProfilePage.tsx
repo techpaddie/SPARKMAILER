@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../services/api';
+import { api, clearSsoCookie } from '../services/api';
 import { useAuthStore } from '../context/authStore';
 import Icon from '../components/Icon';
 
@@ -110,8 +110,10 @@ export default function UserProfilePage() {
   );
 
   function handleLogout() {
-    logout('user');
-    navigate('/login');
+    void clearSsoCookie().finally(() => {
+      logout('user');
+      navigate('/login');
+    });
   }
 
   const isDirty =

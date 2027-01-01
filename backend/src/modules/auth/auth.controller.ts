@@ -7,6 +7,7 @@ import { licenseService } from '../../services/license.service';
 import { hashMachineFingerprint } from '../../utils/crypto';
 import { env } from '../../config';
 import type { AuthenticatedRequest } from '../../middleware/types';
+import { clearSsoCookie, readSsoToken, setSsoCookie, SSO_COOKIE } from '../../utils/sso-cookie';
 
 const activateSchema = z.object({
   licenseKey: z.string().min(1),
@@ -45,6 +46,21 @@ const updateMeSchema = z
     }
   });
 
+function clientIp(req: Request): string {
+  return (req.ip || req.socket.remoteAddress || '').replace('::ffff:', '');
+}
+
+async function rejectInactiveLicense(
+  res: Response,
+  user: { role: string; licenseId: string | null },
+  ip: string,
+): Promise<boolean> {
+  const check = await licenseService.assertActiveUserLicense(user, ip);
+  if (check.ok) return false;
+  res.status(check.status).json({ error: check.error, code: check.code });
+  return true;
+}
+
 function formatZodError(err: z.ZodError): string {
   const first = err.errors[0];
   if (first) {
@@ -63,12 +79,12 @@ export async function activate(req: Request, res: Response) {
     }
 
   const { licenseKey, email, password, name, machineFingerprint } = parsed.data;
-  const clientIp = (req.ip || req.socket.remoteAddress || '').replace('::ffff:', '');
+  const ip = clientIp(req);
   const trimmedKey = licenseKey.trim().replace(/\s/g, '');
 
   const validation = await licenseService.validateLicenseKey(
     trimmedKey,
-    clientIp,
+    ip,
     machineFingerprint,
     email
   );
@@ -110,28 +126,9 @@ export async function activate(req: Request, res: Response) {
     await licenseService.bindToMachine(validation.license.id, machineFingerprint);
   }
 
-  const accessToken = jwt.sign(
-    {
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-      licenseId: user.licenseId,
-      status: user.status,
-      type: 'access',
-    },
-    env.JWT_SECRET,
-    { expiresIn: env.JWT_ACCESS_EXPIRY } as jwt.SignOptions
-  );
+  const { accessToken, refreshToken } = issueSessionTokens(user);
 
-  const refreshToken = jwt.sign(
-    {
-      userId: user.id,
-      type: 'refresh',
-    },
-    env.JWT_REFRESH_SECRET,
-    { expiresIn: env.JWT_REFRESH_EXPIRY } as jwt.SignOptions
-  );
-
+  setSsoCookie(res, user.id);
   res.json({
     user: {
       id: user.id,
@@ -213,6 +210,8 @@ export async function login(req: Request, res: Response) {
       return;
     }
 
+    if (await rejectInactiveLicense(res, user, clientIp(req))) return;
+
     await prisma.user.update({
       where: { id: user.id },
       data: { lastLoginAt: new Date() },
@@ -220,6 +219,7 @@ export async function login(req: Request, res: Response) {
 
     const { accessToken, refreshToken } = issueSessionTokens(user);
 
+    setSsoCookie(res, user.id);
     res.json({
       user: {
         id: user.id,
@@ -313,6 +313,17 @@ export async function refresh(req: Request, res: Response) {
       where: { id: decoded.userId },
     });
 
+    if (user.status === 'SUSPENDED' || user.status === 'REVOKED') {
+      clearSsoCookie(res);
+      res.status(403).json({ error: 'Account is suspended or revoked' });
+      return;
+    }
+
+    if (user.role !== 'ADMIN' && (await rejectInactiveLicense(res, user, clientIp(req)))) {
+      clearSsoCookie(res);
+      return;
+    }
+
     const accessToken = jwt.sign(
       {
         userId: user.id,
@@ -326,6 +337,7 @@ export async function refresh(req: Request, res: Response) {
       { expiresIn: env.JWT_ACCESS_EXPIRY } as jwt.SignOptions
     );
 
+    if (user.role !== 'ADMIN') setSsoCookie(res, user.id);
     res.json({
       accessToken,
       expiresIn: env.JWT_ACCESS_EXPIRY,
@@ -333,6 +345,59 @@ export async function refresh(req: Request, res: Response) {
   } catch {
     res.status(401).json({ error: 'Invalid or expired refresh token' });
   }
+}
+
+export async function issueSso(req: AuthenticatedRequest, res: Response) {
+  const user = req.user!;
+  if (user.role === 'ADMIN') {
+    res.json({ ok: true });
+    return;
+  }
+  if (await rejectInactiveLicense(res, user, clientIp(req))) {
+    clearSsoCookie(res);
+    return;
+  }
+  setSsoCookie(res, user.id);
+  res.json({ ok: true });
+}
+
+export async function verifySso(req: Request, res: Response) {
+  const cookieToken = typeof req.cookies?.[SSO_COOKIE] === 'string' ? req.cookies[SSO_COOKIE] : '';
+  const bodyToken = typeof req.body?.token === 'string' ? req.body.token : '';
+  const parsed = readSsoToken(cookieToken || bodyToken);
+  if (!parsed) {
+    res.status(401).json({ error: 'Not signed in' });
+    return;
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: parsed.userId },
+    select: { id: true, email: true, name: true, role: true, licenseId: true, status: true },
+  });
+  if (!user || user.role === 'ADMIN') {
+    res.status(401).json({ error: 'Not signed in' });
+    return;
+  }
+  if (user.status === 'SUSPENDED' || user.status === 'REVOKED') {
+    res.status(403).json({ error: 'Account is suspended or revoked' });
+    return;
+  }
+  if (await rejectInactiveLicense(res, user, clientIp(req))) return;
+
+  res.json({
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      licenseId: user.licenseId,
+    },
+  });
+}
+
+export async function logout(req: Request, res: Response) {
+  clearSsoCookie(res);
+  res.json({ ok: true });
 }
 
 export async function me(req: AuthenticatedRequest, res: Response) {

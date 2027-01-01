@@ -18,6 +18,7 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-1}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       TRACKING_BASE_URL: ${TRACKING_BASE_URL:-}
+      SSO_COOKIE_DOMAIN: ${SSO_COOKIE_DOMAIN:-}
     depends_on:
       postgres:
         condition: service_healthy
