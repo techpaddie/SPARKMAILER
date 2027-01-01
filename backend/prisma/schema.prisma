@@ -25,6 +25,14 @@ model User {
   machineId       String?   // Bound machine fingerprint
   licenseId       String?
   license         License?  @relation(fields: [licenseId], references: [id])
+  planId          String?
+  plan            Plan?     @relation(fields: [planId], references: [id])
+  /// When set, overrides the plan InboxIQ level for this account: none | standard | full
+  inboxIqOverride String?
+  /// When set, overrides the license daily email cap for this account
+  customMaxEmailsPerDay Int?
+  /// When set, overrides the license daily campaign cap for this account
+  customMaxCampaignsPerDay Int?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   lastLoginAt     DateTime?
@@ -40,6 +48,8 @@ model User {
   supportTickets  SupportTicket[]
   cookieConsents  CookieConsent[]
   maintenanceUpdates MaintenanceState[]
+  subscriptions   Subscription[]
+  cryptoInvoices  CryptoInvoice[]
 }
 
 enum UserRole {
@@ -67,9 +77,12 @@ model License {
   updatedAt           DateTime      @updatedAt
   createdBy           String?
   notes               String?
+  planId              String?
+  plan                Plan?         @relation(fields: [planId], references: [id])
 
   users               User[]
   usageLogs           UsageLog[]
+  subscriptions       Subscription[]
 }
 
 enum LicenseStatus {
@@ -493,4 +506,150 @@ model MaintenanceState {
 
   @@index([enabled])
   @@index([updatedAt])
+}
+
+// ============================================
+// PLANS, SUBSCRIPTIONS & CRYPTO BILLING
+// ============================================
+
+model Plan {
+  id                  String   @id @default(uuid())
+  code                String   @unique
+  name                String
+  priceUsd            Decimal  @db.Decimal(12, 2)
+  durationDays        Int      @default(365)
+  maxEmailsPerDay     Int
+  maxCampaignsPerDay  Int
+  features            Json
+  isActive            Boolean  @default(true)
+  sortOrder           Int      @default(0)
+  highlighted         Boolean  @default(false)
+  billingLabel        String   @default("one-time")
+  description         String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  users               User[]
+  licenses            License[]
+  subscriptions       Subscription[]
+  invoices            CryptoInvoice[]
+}
+
+model Subscription {
+  id          String             @id @default(uuid())
+  userId      String
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planId      String
+  plan        Plan               @relation(fields: [planId], references: [id])
+  licenseId   String?
+  license     License?           @relation(fields: [licenseId], references: [id], onDelete: SetNull)
+  status      SubscriptionStatus @default(PENDING_PAYMENT)
+  startsAt    DateTime?
+  endsAt      DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  invoices    CryptoInvoice[]
+
+  @@index([userId])
+  @@index([planId])
+  @@index([status])
+}
+
+enum SubscriptionStatus {
+  PENDING_PAYMENT
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+model CryptoCurrency {
+  id                 String   @id @default(uuid())
+  code               String
+  name               String
+  network            String
+  decimals           Int      @default(8)
+  contractAddress    String?
+  explorerType       String
+  explorerBaseUrl    String
+  explorerApiKeyEnc  String?
+  minConfirmations   Int      @default(1)
+  coingeckoId        String?
+  enabled            Boolean  @default(false)
+  sortOrder          Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  wallets            CryptoWallet[]
+  invoices           CryptoInvoice[]
+
+  @@unique([code, network])
+  @@index([enabled])
+}
+
+model CryptoWallet {
+  id          String         @id @default(uuid())
+  currencyId  String
+  currency    CryptoCurrency @relation(fields: [currencyId], references: [id], onDelete: Cascade)
+  address     String
+  label       String?
+  enabled     Boolean        @default(true)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  invoices    CryptoInvoice[]
+
+  @@index([currencyId])
+  @@index([enabled])
+}
+
+model PaymentSettings {
+  id                       String   @id
+  invoiceTtlMinutes        Int      @default(45)
+  underpayTolerancePercent Decimal  @default(1) @db.Decimal(5, 2)
+  autoVerify               Boolean  @default(true)
+  rateSource               String   @default("coingecko")
+  updatedAt                DateTime @updatedAt
+}
+
+model CryptoInvoice {
+  id                 String              @id @default(uuid())
+  userId             String
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planId             String
+  plan               Plan                @relation(fields: [planId], references: [id])
+  subscriptionId     String?
+  subscription       Subscription?       @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  currencyId         String
+  currency           CryptoCurrency      @relation(fields: [currencyId], references: [id])
+  walletId           String?
+  wallet             CryptoWallet?       @relation(fields: [walletId], references: [id], onDelete: SetNull)
+  walletAddress      String
+  priceUsd           Decimal             @db.Decimal(12, 2)
+  cryptoAmount       String
+  rateUsd            String
+  status             CryptoInvoiceStatus @default(PENDING)
+  txHash             String?             @unique
+  confirmations      Int                 @default(0)
+  explorerPayload    Json?
+  expiresAt          DateTime
+  paidAt             DateTime?
+  verifiedAt         DateTime?
+  reviewNote         String?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@index([expiresAt])
+  @@index([walletAddress, cryptoAmount])
+}
+
+enum CryptoInvoiceStatus {
+  PENDING
+  AWAITING_CONFIRMATIONS
+  PAID
+  EXPIRED
+  REJECTED
+  UNDERPAID
 }

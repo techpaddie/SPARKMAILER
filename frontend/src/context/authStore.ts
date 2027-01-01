@@ -7,6 +7,8 @@ export interface User {
   name?: string;
   role: string;
   licenseId?: string | null;
+  planId?: string | null;
+  pendingInvoiceId?: string | null;
 }
 
 interface AuthSlice {

@@ -11,6 +11,7 @@ import { env } from '../../config';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import { zodErrorMessage } from '../../utils/zod-error';
 import { cleanDisplayName } from '../../services/email-headers.service';
+import { serializePlan } from '../../services/plan.service';
 
 const createLicenseSchema = z.object({
   expiresAt: z.string().transform((s) => new Date(s)),
@@ -18,6 +19,7 @@ const createLicenseSchema = z.object({
   maxCampaignsPerDay: z.number().min(1).max(1000),
   allowedIps: z.array(z.string()).optional(),
   notes: z.string().optional(),
+  planCode: z.string().trim().optional(),
 });
 
 const updateLicenseSchema = z.object({
@@ -28,6 +30,7 @@ const updateLicenseSchema = z.object({
   assignedEmail: z.string().email().nullable().optional(),
   allowedIps: z.array(z.string()).optional(),
   notes: z.string().nullable().optional(),
+  planCode: z.string().trim().optional(),
 });
 
 const createUserSchema = z.object({
@@ -40,6 +43,7 @@ const createUserSchema = z.object({
   maxEmailsPerDay: z.coerce.number().min(1, 'Must be at least 1').max(1000000),
   maxCampaignsPerDay: z.coerce.number().min(1, 'Must be at least 1').max(1000),
   notes: z.string().optional(),
+  planCode: z.string().trim().optional(),
 });
 
 function formatZodError(err: z.ZodError): string {
@@ -60,7 +64,19 @@ export async function createUser(req: AuthenticatedRequest, res: Response) {
       return;
     }
 
-    const { email, name, expiresAt, maxEmailsPerDay, maxCampaignsPerDay, notes } = parsed.data;
+    const { email, name, expiresAt, notes, planCode } = parsed.data;
+    let { maxEmailsPerDay, maxCampaignsPerDay } = parsed.data;
+    const plan = planCode
+      ? await prisma.plan.findUnique({ where: { code: planCode.toUpperCase() } })
+      : null;
+    if (planCode && !plan) {
+      res.status(400).json({ error: 'Unknown plan' });
+      return;
+    }
+    if (plan && (!maxEmailsPerDay || !maxCampaignsPerDay)) {
+      maxEmailsPerDay = maxEmailsPerDay || plan.maxEmailsPerDay;
+      maxCampaignsPerDay = maxCampaignsPerDay || plan.maxCampaignsPerDay;
+    }
     const normalizedEmail = email.trim().toLowerCase();
 
     const existingUser = await prisma.user.findFirst({
@@ -92,6 +108,7 @@ export async function createUser(req: AuthenticatedRequest, res: Response) {
       assignedEmail: normalizedEmail,
       notes: notes || `License for ${normalizedEmail}`,
       createdBy: req.user!.id,
+      planId: plan?.id,
     });
 
     const emailResult = await sendNewUserLicenseEmail({
@@ -137,9 +154,17 @@ export async function createLicense(req: AuthenticatedRequest, res: Response) {
     return;
   }
 
+  const plan = parsed.data.planCode
+    ? await prisma.plan.findUnique({ where: { code: parsed.data.planCode.toUpperCase() } })
+    : null;
   const license = await licenseService.create({
-    ...parsed.data,
+    expiresAt: parsed.data.expiresAt,
+    maxEmailsPerDay: plan?.maxEmailsPerDay ?? parsed.data.maxEmailsPerDay,
+    maxCampaignsPerDay: plan?.maxCampaignsPerDay ?? parsed.data.maxCampaignsPerDay,
+    allowedIps: parsed.data.allowedIps,
+    notes: parsed.data.notes,
     createdBy: req.user!.id,
+    planId: plan?.id,
   });
   res.status(201).json(license);
 }
@@ -183,6 +208,7 @@ export async function updateLicense(req: AuthenticatedRequest, res: Response) {
     assignedEmail?: string | null;
     allowedIps?: string[];
     notes?: string | null;
+    planId?: string | null;
   } = {};
   if (parsed.data.expiresAt !== undefined) data.expiresAt = parsed.data.expiresAt;
   if (parsed.data.maxEmailsPerDay !== undefined) data.maxEmailsPerDay = parsed.data.maxEmailsPerDay;
@@ -191,11 +217,40 @@ export async function updateLicense(req: AuthenticatedRequest, res: Response) {
   if (parsed.data.assignedEmail !== undefined) data.assignedEmail = parsed.data.assignedEmail;
   if (parsed.data.allowedIps !== undefined) data.allowedIps = parsed.data.allowedIps;
   if (parsed.data.notes !== undefined) data.notes = parsed.data.notes;
+  if (parsed.data.planCode) {
+    const plan = await prisma.plan.findUnique({ where: { code: parsed.data.planCode.toUpperCase() } });
+    if (!plan) {
+      res.status(400).json({ error: 'Unknown plan' });
+      return;
+    }
+    data.planId = plan.id;
+    if (parsed.data.maxEmailsPerDay === undefined) data.maxEmailsPerDay = plan.maxEmailsPerDay;
+    if (parsed.data.maxCampaignsPerDay === undefined) data.maxCampaignsPerDay = plan.maxCampaignsPerDay;
+    await prisma.user.updateMany({
+      where: { licenseId: existing.id },
+      data: { planId: plan.id },
+    });
+  }
 
   const license = await prisma.license.update({
     where: { id },
     data,
   });
+  if (parsed.data.maxEmailsPerDay !== undefined || parsed.data.maxCampaignsPerDay !== undefined) {
+    const planId = license.planId ?? existing.planId;
+    const plan = planId ? await prisma.plan.findUnique({ where: { id: planId } }) : null;
+    await prisma.user.updateMany({
+      where: { licenseId: existing.id },
+      data: {
+        ...(parsed.data.maxEmailsPerDay !== undefined
+          ? { customMaxEmailsPerDay: plan && parsed.data.maxEmailsPerDay === plan.maxEmailsPerDay ? null : parsed.data.maxEmailsPerDay }
+          : {}),
+        ...(parsed.data.maxCampaignsPerDay !== undefined
+          ? { customMaxCampaignsPerDay: plan && parsed.data.maxCampaignsPerDay === plan.maxCampaignsPerDay ? null : parsed.data.maxCampaignsPerDay }
+          : {}),
+      },
+    });
+  }
   res.json(license);
 }
 
@@ -203,6 +258,7 @@ export async function listLicenses(req: AuthenticatedRequest, res: Response) {
   const licenses = await prisma.license.findMany({
     include: {
       users: { select: { id: true, email: true, name: true } },
+      plan: { select: { id: true, code: true, name: true } },
       _count: { select: { usageLogs: true } },
     },
     orderBy: { createdAt: 'desc' },
@@ -270,12 +326,19 @@ export async function listUsers(req: AuthenticatedRequest, res: Response) {
           expiresAt: true,
           maxEmailsPerDay: true,
           maxCampaignsPerDay: true,
+          plan: { select: { code: true, name: true } },
         },
       },
+      plan: true,
     },
     orderBy: { createdAt: 'desc' },
   });
-  res.json(users);
+  res.json(
+    users.map(({ passwordHash: _passwordHash, plan, ...user }) => ({
+      ...user,
+      plan: plan ? serializePlan(plan) : null,
+    }))
+  );
 }
 
 export async function listCookieConsents(req: AuthenticatedRequest, res: Response) {

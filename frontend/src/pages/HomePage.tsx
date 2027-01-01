@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import Icon from '../components/Icon';
+import { api } from '../services/api';
 
 const TYPING_LINES = [
   '> smtp.rotate() // health-weighted',
@@ -112,47 +114,60 @@ const FEATURES = [
   },
 ];
 
-const PLANS = [
+type PublicPlan = {
+  code: string;
+  name: string;
+  priceUsd: number;
+  billingLabel: string;
+  highlighted: boolean;
+  maxEmailsPerDay: number;
+  durationDays: number;
+  features: { inboxIq: string };
+  description: string | null;
+};
+
+const FALLBACK_PLANS: PublicPlan[] = [
   {
+    code: 'POPULAR',
     name: 'Popular',
-    price: 100,
-    oneTime: true,
-    features: [
-      'License key access',
-      '0–2,000 emails per day',
-      'Valid for 12 months',
-    ],
-    cta: 'Get Popular',
+    priceUsd: 100,
+    billingLabel: 'one-time',
     highlighted: false,
+    maxEmailsPerDay: 2000,
+    durationDays: 365,
+    features: { inboxIq: 'standard' },
+    description: null,
   },
   {
+    code: 'PRO',
     name: 'Pro',
-    price: 250,
-    oneTime: true,
-    features: [
-      'License key access',
-      '0–5,000 emails per day',
-      'All Popular features',
-    ],
-    cta: 'Get Pro',
+    priceUsd: 250,
+    billingLabel: 'one-time',
     highlighted: true,
+    maxEmailsPerDay: 5000,
+    durationDays: 365,
+    features: { inboxIq: 'full' },
+    description: null,
   },
   {
+    code: 'ENTERPRISE',
     name: 'Enterprise',
-    price: 500,
-    oneTime: false,
-    features: [
-      'License key access',
-      '0–10,000 emails per day',
-      'Valid for 12 months',
-      'Duration bonus: longer subscription doubles usage limit',
-    ],
-    cta: 'Contact for Enterprise',
+    priceUsd: 500,
+    billingLabel: '/ 12 months',
     highlighted: false,
+    maxEmailsPerDay: 10000,
+    durationDays: 365,
+    features: { inboxIq: 'full' },
+    description: null,
   },
 ];
 
 export default function HomePage() {
+  const { data: livePlans } = useQuery<PublicPlan[]>(['public-plans'], () => api.get('/plans').then((r) => r.data), {
+    retry: 1,
+  });
+  const plans = livePlans && livePlans.length > 0 ? livePlans : FALLBACK_PLANS;
+
   return (
     <div className="min-h-screen bg-black text-neutral-100 relative">
       <HackerTypingBackground />
@@ -220,12 +235,19 @@ export default function HomePage() {
             Simple, one-time pricing
           </h2>
           <p className="text-center text-neutral-500 font-sans mb-12 max-w-xl mx-auto">
-            Choose a plan. Activate with a license key. Start sending.
+            Choose a plan. Pay with crypto. Start sending.
           </p>
           <div className="grid md:grid-cols-3 gap-6 lg:gap-8">
-            {PLANS.map((plan) => (
+            {plans.map((plan) => {
+              const features = [
+                'License key access',
+                `0–${plan.maxEmailsPerDay.toLocaleString()} emails per day`,
+                `Valid for ${Math.round(plan.durationDays / 30)} months`,
+                plan.features.inboxIq === 'full' ? 'Full InboxIQ access' : 'InboxIQ standard access',
+              ];
+              return (
               <div
-                key={plan.name}
+                key={plan.code}
                 className={`tactical-card rounded-xl p-6 sm:p-8 flex flex-col ${
                   plan.highlighted
                     ? 'border-2 border-primary-500/50 ring-2 ring-primary-500/20 relative'
@@ -239,13 +261,13 @@ export default function HomePage() {
                 )}
                 <h3 className="font-heading font-semibold text-xl text-neutral-100 tracking-tight">{plan.name} Plan</h3>
                 <div className="mt-4 flex items-baseline gap-1">
-                  <span className="text-3xl font-bold text-neutral-50">${plan.price}</span>
+                  <span className="text-3xl font-bold text-neutral-50">${plan.priceUsd}</span>
                   <span className="text-neutral-500 font-sans text-sm">
-                    {plan.oneTime ? 'one-time' : '/ 12 months'}
+                    {plan.billingLabel}
                   </span>
                 </div>
                 <ul className="mt-6 space-y-3 flex-1">
-                  {plan.features.map((item) => (
+                  {features.map((item) => (
                     <li key={item} className="flex items-start gap-2 text-sm text-neutral-300 font-sans">
                       <Icon name="check_circle" size={18} className="text-primary-500/80 shrink-0 mt-0.5" />
                       {item}
@@ -253,17 +275,18 @@ export default function HomePage() {
                   ))}
                 </ul>
                 <Link
-                  to="/contact"
+                  to={`/checkout/${plan.code.toLowerCase()}`}
                   className={`mt-8 block text-center py-3 px-4 rounded-lg font-semibold transition-colors ${
                     plan.highlighted
                       ? 'bg-primary-500 text-white hover:bg-primary-600'
                       : 'border border-white/20 text-neutral-200 hover:bg-white/[0.06]'
                   }`}
                 >
-                  {plan.cta}
+                  Get {plan.name}
                 </Link>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </section>

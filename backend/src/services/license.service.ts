@@ -11,6 +11,7 @@ export interface CreateLicenseInput {
   assignedEmail?: string;
   notes?: string;
   createdBy?: string;
+  planId?: string;
 }
 
 export interface LicenseValidationResult {
@@ -38,6 +39,7 @@ export const licenseService = {
         assignedEmail: input.assignedEmail,
         notes: input.notes,
         createdBy: input.createdBy,
+        planId: input.planId,
         status: LICENSE_STATUS.ACTIVE as LicenseStatus,
       },
     });
@@ -209,13 +211,17 @@ export const licenseService = {
     emailsUsed: number;
     campaignsUsed: number;
   }> {
-    const [license, usage] = await Promise.all([
+    const [license, usage, user] = await Promise.all([
       prisma.license.findUniqueOrThrow({ where: { id: licenseId } }),
       licenseService.getDailyUsage(userId, new Date()),
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { customMaxEmailsPerDay: true, customMaxCampaignsPerDay: true },
+      }),
     ]);
 
-    const maxEmails = license.maxEmailsPerDay;
-    const maxCampaigns = license.maxCampaignsPerDay;
+    const maxEmails = user?.customMaxEmailsPerDay ?? license.maxEmailsPerDay;
+    const maxCampaigns = user?.customMaxCampaignsPerDay ?? license.maxCampaignsPerDay;
     const emailsRemaining = Math.max(0, maxEmails - usage.emailsSent);
     const campaignsRemaining = Math.max(0, maxCampaigns - usage.campaignsRun);
 

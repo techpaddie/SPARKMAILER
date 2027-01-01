@@ -24,11 +24,14 @@ import AdminLicensesPage from './pages/admin/AdminLicensesPage';
 import AdminUsagePage from './pages/admin/AdminUsagePage';
 import AdminSettingsPage from './pages/admin/AdminSettingsPage';
 import HomePage from './pages/HomePage';
+import CheckoutPage from './pages/CheckoutPage';
 import ContactPage from './pages/ContactPage';
 import StatusPage from './pages/StatusPage';
 import CookieConsentManager from './components/CookieConsentManager';
 import SessionGuard from './components/SessionGuard';
 import AdminCookieDataPage from './pages/admin/AdminCookieDataPage';
+import AdminPaymentsPage from './pages/admin/AdminPaymentsPage';
+import AdminPlansPage from './pages/admin/AdminPlansPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const hasHydrated = useAuthStore((s) => s._hasHydrated);
@@ -45,6 +48,9 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   if (!hasHydrated && !hasUserSession) return <div className="min-h-screen flex items-center justify-center bg-black text-neutral-500 font-medium">Loading…</div>;
   if (!token) return <Navigate to="/login" replace />;
   if (user?.role === 'ADMIN') return <Navigate to="/admin" replace />;
+  if (!user?.licenseId) {
+    return <Navigate to={user?.pendingInvoiceId ? `/checkout/pay/${user.pendingInvoiceId}` : '/login'} replace />;
+  }
   return <>{children}</>;
 }
 
@@ -62,6 +68,9 @@ function HomeOrDashboard({ children }: { children: React.ReactNode }) {
   }, []);
 
   if (!hasHydrated && !token) return <div className="min-h-screen flex items-center justify-center bg-black text-neutral-500 font-medium">Loading…</div>;
+  if (token && user?.role === 'USER' && !user.licenseId) {
+    return <Navigate to={user.pendingInvoiceId ? `/checkout/pay/${user.pendingInvoiceId}` : '/login'} replace />;
+  }
   if (token && user?.role === 'USER') return <>{children}</>;
   if (token && user?.role === 'ADMIN') return <Navigate to="/admin" replace />;
   if (pathname !== '/') return <Navigate to="/login" replace />;
@@ -95,6 +104,8 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/activate" element={<ActivatePage />} />
+        <Route path="/checkout/pay/:invoiceId" element={<CheckoutPage />} />
+        <Route path="/checkout/:planCode" element={<CheckoutPage />} />
         <Route path="/contact" element={<ContactPage />} />
         <Route path="/status" element={<StatusPage />} />
         <Route path="/admin/login" element={<AdminLoginPage />} />
@@ -131,6 +142,8 @@ export default function App() {
           <Route path="users" element={<AdminUsersPage />} />
           <Route path="support" element={<AdminSupportPage />} />
           <Route path="licenses" element={<AdminLicensesPage />} />
+          <Route path="plans" element={<AdminPlansPage />} />
+          <Route path="payments" element={<AdminPaymentsPage />} />
           <Route path="usage" element={<AdminUsagePage />} />
           <Route path="cookies" element={<AdminCookieDataPage />} />
           <Route path="settings" element={<AdminSettingsPage />} />

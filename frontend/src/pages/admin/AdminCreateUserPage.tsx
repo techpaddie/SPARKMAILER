@@ -1,23 +1,43 @@
-import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../../services/api';
 import Icon from '../../components/Icon';
 
+type AdminPlan = {
+  id: string;
+  code: string;
+  name: string;
+  maxEmailsPerDay: number;
+  maxCampaignsPerDay: number;
+  isActive: boolean;
+};
+
 export default function AdminCreateUserPage() {
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
-  const [maxEmailsPerDay, setMaxEmailsPerDay] = useState(1000);
-  const [maxCampaignsPerDay, setMaxCampaignsPerDay] = useState(10);
+  const [maxEmailsPerDay, setMaxEmailsPerDay] = useState(5000);
+  const [maxCampaignsPerDay, setMaxCampaignsPerDay] = useState(25);
   const [expiresAt, setExpiresAt] = useState(() => {
     const d = new Date();
     d.setFullYear(d.getFullYear() + 1);
     return d.toISOString().slice(0, 10);
   });
   const [notes, setNotes] = useState('');
+  const [planCode, setPlanCode] = useState('PRO');
   const [createdLicenseKey, setCreatedLicenseKey] = useState<string | null>(null);
   const [createResult, setCreateResult] = useState<{ emailSent?: boolean; emailError?: string } | null>(null);
   const queryClient = useQueryClient();
+  const { data: plans = [] } = useQuery<AdminPlan[]>(['admin-plans'], () => api.get('/admin/plans').then((r) => r.data));
+
+  useEffect(() => {
+    if (!plans.length) return;
+    const selected = plans.find((plan) => plan.code === planCode) ?? plans.find((plan) => plan.isActive) ?? plans[0];
+    if (!selected) return;
+    if (selected.code !== planCode) setPlanCode(selected.code);
+    setMaxEmailsPerDay(selected.maxEmailsPerDay);
+    setMaxCampaignsPerDay(selected.maxCampaignsPerDay);
+  }, [plans]);
 
   const createUser = useMutation(
     () => {
@@ -28,6 +48,7 @@ export default function AdminCreateUserPage() {
         maxCampaignsPerDay: Number(maxCampaignsPerDay) || 10,
         expiresAt: expiresAt ? `${expiresAt}T23:59:59.999Z` : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
         notes: notes?.trim() || undefined,
+        planCode,
       };
       return api.post('/admin/users', payload);
     },
@@ -131,6 +152,26 @@ export default function AdminCreateUserPage() {
                   className="tactical-input"
                   placeholder="Optional"
                 />
+              </div>
+              <div>
+                <label className="tactical-label mb-1.5 normal-case text-neutral-400">Plan</label>
+                <select
+                  value={planCode}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setPlanCode(next);
+                    const selected = plans.find((plan) => plan.code === next);
+                    if (selected) {
+                      setMaxEmailsPerDay(selected.maxEmailsPerDay);
+                      setMaxCampaignsPerDay(selected.maxCampaignsPerDay);
+                    }
+                  }}
+                  className="tactical-input"
+                >
+                  {plans.map((plan) => (
+                    <option key={plan.id} value={plan.code}>{plan.name} ({plan.code})</option>
+                  ))}
+                </select>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>

@@ -64,6 +64,20 @@ const SYSTEM_CONTROLS = [
     to: '/admin/licenses',
     label: 'View licenses',
   },
+  {
+    title: 'Subscription plans',
+    description: 'Create and edit plans, pricing, InboxIQ access, and sending limits.',
+    icon: 'sell' as const,
+    to: '/admin/plans',
+    label: 'Manage plans',
+  },
+  {
+    title: 'Crypto payments',
+    description: 'Configure coins, wallet addresses, payment settings, and review transactions.',
+    icon: 'currency_bitcoin' as const,
+    to: '/admin/payments',
+    label: 'Manage payments',
+  },
 ];
 
 export default function AdminSettingsPage() {

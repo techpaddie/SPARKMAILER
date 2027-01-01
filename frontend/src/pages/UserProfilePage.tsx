@@ -20,6 +20,8 @@ type MeResponse = {
     maxEmailsPerDay?: number;
     maxCampaignsPerDay?: number;
   } | null;
+  plan?: { name?: string; code?: string } | null;
+  features?: { inboxIq?: string } | null;
   quota?: {
     emailsUsed: number;
     campaignsUsed: number;
@@ -101,8 +103,8 @@ export default function UserProfilePage() {
         icon: 'schedule',
       },
       {
-        label: 'License status',
-        value: me?.license?.status ?? '—',
+        label: 'Plan',
+        value: me?.plan?.name ?? '—',
         icon: 'workspace_premium',
       },
     ],

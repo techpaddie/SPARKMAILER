@@ -8,6 +8,8 @@ import { hashMachineFingerprint } from '../../utils/crypto';
 import { env } from '../../config';
 import type { AuthenticatedRequest } from '../../middleware/types';
 import { clearSsoCookie, readSsoToken, setSsoCookie, SSO_COOKIE } from '../../utils/sso-cookie';
+import { entitlementsForUser } from '../../services/plan.service';
+import { getPendingInvoiceForUser } from '../../services/billing.service';
 
 const activateSchema = z.object({
   licenseKey: z.string().min(1),
@@ -61,6 +63,40 @@ async function rejectInactiveLicense(
   return true;
 }
 
+async function hasPendingPayment(userId: string): Promise<boolean> {
+  const pending = await prisma.subscription.findFirst({
+    where: { userId, status: 'PENDING_PAYMENT' },
+    select: { id: true },
+  });
+  return Boolean(pending);
+}
+
+async function sessionUserPayload(user: {
+  id: string;
+  email: string;
+  name: string | null;
+  role: string;
+  licenseId: string | null;
+  planId?: string | null;
+}) {
+  const [pendingInvoice, entitlements] = await Promise.all([
+    user.role === 'ADMIN' ? Promise.resolve(null) : getPendingInvoiceForUser(user.id),
+    user.role === 'ADMIN' ? Promise.resolve({ plan: null, features: null, limits: null }) : entitlementsForUser(user.id),
+  ]);
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    licenseId: user.licenseId,
+    planId: user.planId ?? entitlements.plan?.id ?? null,
+    plan: entitlements.plan,
+    features: entitlements.features,
+    limits: entitlements.limits ?? null,
+    pendingInvoiceId: pendingInvoice?.id ?? null,
+  };
+}
+
 function formatZodError(err: z.ZodError): string {
   const first = err.errors[0];
   if (first) {
@@ -109,6 +145,11 @@ export async function activate(req: Request, res: Response) {
     return;
   }
 
+  const licenseRecord = await prisma.license.findUnique({
+    where: { id: validation.license.id },
+    select: { planId: true },
+  });
+
   const passwordHash = await bcrypt.hash(password, 12);
   const user = await prisma.user.create({
     data: {
@@ -116,6 +157,7 @@ export async function activate(req: Request, res: Response) {
       passwordHash,
       name,
       licenseId: validation.license.id,
+      planId: licenseRecord?.planId ?? null,
       role: 'USER',
       status: 'ACTIVE',
       machineId: machineFingerprint ? hashMachineFingerprint(machineFingerprint) : null,
@@ -126,17 +168,11 @@ export async function activate(req: Request, res: Response) {
     await licenseService.bindToMachine(validation.license.id, machineFingerprint);
   }
 
-  const { accessToken, refreshToken } = issueSessionTokens(user);
+    const { accessToken, refreshToken } = issueSessionTokens(user);
 
   setSsoCookie(res, user.id);
   res.json({
-    user: {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-      licenseId: user.licenseId,
-    },
+    user: await sessionUserPayload(user),
     accessToken,
     refreshToken,
     expiresIn: env.JWT_ACCESS_EXPIRY,
@@ -210,7 +246,8 @@ export async function login(req: Request, res: Response) {
       return;
     }
 
-    if (await rejectInactiveLicense(res, user, clientIp(req))) return;
+    const pendingPayment = !user.licenseId && (await hasPendingPayment(user.id));
+    if (!pendingPayment && (await rejectInactiveLicense(res, user, clientIp(req)))) return;
 
     await prisma.user.update({
       where: { id: user.id },
@@ -219,15 +256,9 @@ export async function login(req: Request, res: Response) {
 
     const { accessToken, refreshToken } = issueSessionTokens(user);
 
-    setSsoCookie(res, user.id);
+    if (!pendingPayment) setSsoCookie(res, user.id);
     res.json({
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        role: user.role,
-        licenseId: user.licenseId,
-      },
+      user: await sessionUserPayload(user),
       accessToken,
       refreshToken,
       expiresIn: env.JWT_ACCESS_EXPIRY,
@@ -319,7 +350,8 @@ export async function refresh(req: Request, res: Response) {
       return;
     }
 
-    if (user.role !== 'ADMIN' && (await rejectInactiveLicense(res, user, clientIp(req)))) {
+    const pendingPayment = user.role !== 'ADMIN' && !user.licenseId && (await hasPendingPayment(user.id));
+    if (user.role !== 'ADMIN' && !pendingPayment && (await rejectInactiveLicense(res, user, clientIp(req)))) {
       clearSsoCookie(res);
       return;
     }
@@ -337,7 +369,7 @@ export async function refresh(req: Request, res: Response) {
       { expiresIn: env.JWT_ACCESS_EXPIRY } as jwt.SignOptions
     );
 
-    if (user.role !== 'ADMIN') setSsoCookie(res, user.id);
+    if (user.role !== 'ADMIN' && !pendingPayment) setSsoCookie(res, user.id);
     res.json({
       accessToken,
       expiresIn: env.JWT_ACCESS_EXPIRY,
@@ -372,7 +404,7 @@ export async function verifySso(req: Request, res: Response) {
 
   const user = await prisma.user.findUnique({
     where: { id: parsed.userId },
-    select: { id: true, email: true, name: true, role: true, licenseId: true, status: true },
+    select: { id: true, email: true, name: true, role: true, licenseId: true, planId: true, status: true },
   });
   if (!user || user.role === 'ADMIN') {
     res.status(401).json({ error: 'Not signed in' });
@@ -385,13 +417,7 @@ export async function verifySso(req: Request, res: Response) {
   if (await rejectInactiveLicense(res, user, clientIp(req))) return;
 
   res.json({
-    user: {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-      licenseId: user.licenseId,
-    },
+    user: await sessionUserPayload(user),
   });
 }
 
@@ -410,6 +436,7 @@ export async function me(req: AuthenticatedRequest, res: Response) {
       name: true,
       role: true,
       licenseId: true,
+      planId: true,
       status: true,
       lastLoginAt: true,
       smtpLimitMode: true,
@@ -420,8 +447,10 @@ export async function me(req: AuthenticatedRequest, res: Response) {
           expiresAt: true,
           maxEmailsPerDay: true,
           maxCampaignsPerDay: true,
+          planId: true,
         },
       },
+      plan: true,
     },
   });
 
@@ -439,9 +468,16 @@ export async function me(req: AuthenticatedRequest, res: Response) {
     }
   }
 
+  const entitlements = await entitlementsForUser(fullUser.id);
+  const pendingInvoice = fullUser.role === 'ADMIN' ? null : await getPendingInvoiceForUser(fullUser.id);
+
   res.json({
     ...fullUser,
     quota,
+    plan: entitlements.plan,
+    features: entitlements.features,
+    limits: entitlements.limits,
+    pendingInvoiceId: pendingInvoice?.id ?? null,
   });
 }
 

@@ -16,6 +16,7 @@ type License = {
   allowedIps?: string[];
   notes?: string | null;
   users: { id: string; email: string; name: string | null }[];
+  plan?: { id?: string; name: string; code: string } | null;
 };
 
 const STATUS_FILTER = ['all', 'active', 'inactive', 'unassigned'] as const;
@@ -32,7 +33,12 @@ export default function AdminLicensesPage() {
     status: 'ACTIVE' as string,
     assignedEmail: '' as string | null,
     notes: '' as string | null,
+    planCode: '',
   });
+  const { data: plans = [] } = useQuery<Array<{ id: string; code: string; name: string; maxEmailsPerDay: number; maxCampaignsPerDay: number }>>(
+    ['admin-plans'],
+    () => api.get('/admin/plans').then((r) => r.data)
+  );
   const [editError, setEditError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<License | null>(null);
   const [deleteError, setDeleteError] = useState('');
@@ -80,6 +86,7 @@ export default function AdminLicensesPage() {
       status: l.status,
       assignedEmail: l.assignedEmail ?? '',
       notes: l.notes ?? '',
+      planCode: l.plan?.code ?? '',
     });
     setEditError('');
   };
@@ -95,6 +102,7 @@ export default function AdminLicensesPage() {
       status: editForm.status,
       assignedEmail: editForm.assignedEmail || null,
       notes: editForm.notes || null,
+      ...(editForm.planCode ? { planCode: editForm.planCode } : {}),
     };
     updateLicense.mutate({ id: editingLicense.id, data: payload });
   };
@@ -216,7 +224,7 @@ export default function AdminLicensesPage() {
                     <th className="text-left py-4 px-4 text-xs font-medium uppercase tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">Key</th>
                     <th className="text-left py-4 px-4 text-xs font-medium uppercase tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">Status</th>
                     <th className="text-left py-4 px-4 text-xs font-medium uppercase tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">Expires</th>
-                    <th className="text-left py-4 px-4 text-xs font-medium uppercase tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">Limits</th>
+                    <th className="text-left py-4 px-4 text-xs font-medium uppercase tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">Plan / limits</th>
                     <th className="text-left py-4 px-4 text-xs font-medium uppercase tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">Account</th>
                     <th className="text-left py-4 px-4 text-xs font-medium uppercase tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">Actions</th>
                   </tr>
@@ -265,7 +273,7 @@ export default function AdminLicensesPage() {
                           {new Date(l.expiresAt).toLocaleDateString()}
                         </td>
                         <td className="py-4 px-4 align-top text-neutral-400 font-sans whitespace-nowrap">
-                          {l.maxEmailsPerDay} / {l.maxCampaignsPerDay} per day
+                          {l.plan?.name ? `${l.plan.name} · ` : ''}{l.maxEmailsPerDay} / {l.maxCampaignsPerDay} per day
                         </td>
                         <td className="py-4 px-4 align-top text-neutral-400 font-sans min-w-0">
                           {activated ? (
@@ -353,6 +361,28 @@ export default function AdminLicensesPage() {
                 <p className="text-neutral-500 text-sm mt-1 font-mono">{editingLicense.licenseKey}</p>
               </div>
               <form onSubmit={handleEditSubmit} className="p-6 space-y-4">
+                <div>
+                  <label className="tactical-label mb-1.5 normal-case text-neutral-400">Plan</label>
+                  <select
+                    value={editForm.planCode}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      const plan = plans.find((p) => p.code === next);
+                      setEditForm((f) => ({
+                        ...f,
+                        planCode: next,
+                        maxEmailsPerDay: plan?.maxEmailsPerDay ?? f.maxEmailsPerDay,
+                        maxCampaignsPerDay: plan?.maxCampaignsPerDay ?? f.maxCampaignsPerDay,
+                      }));
+                    }}
+                    className="tactical-input"
+                  >
+                    <option value="">No plan change</option>
+                    {plans.map((plan) => (
+                      <option key={plan.id} value={plan.code}>{plan.name} ({plan.code})</option>
+                    ))}
+                  </select>
+                </div>
                 <div>
                   <label className="tactical-label mb-1.5 normal-case text-neutral-400">Status</label>
                   <select

@@ -15,8 +15,23 @@ export default function AdminUsersPage() {
   const adminUser = adminAuth?.user ?? null;
   const setAuth = useAuthStore((s) => s.setAuth);
   const { data: users = [], isLoading } = useQuery(['admin-users'], () => api.get('/admin/users').then((r) => r.data));
+  const { data: plans = [] } = useQuery<Array<{ id: string; code: string; name: string }>>(['admin-plans'], () =>
+    api.get('/admin/plans').then((r) => r.data)
+  );
 
   const [resetTarget, setResetTarget] = useState<{ id: string; email: string } | null>(null);
+  const [manageTarget, setManageTarget] = useState<{
+    id: string;
+    email: string;
+    planId: string;
+    originalPlanId: string;
+    inboxIqOverride: string;
+    maxEmailsPerDay: string;
+    maxCampaignsPerDay: string;
+    extendExpiry: boolean;
+    resetCustomLimits: boolean;
+  } | null>(null);
+  const [manageError, setManageError] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [resetError, setResetError] = useState('');
@@ -31,6 +46,33 @@ export default function AdminUsersPage() {
   const suspend = useMutation((id: string) => api.post(`/admin/users/${id}/suspend`), {
     onSuccess: () => queryClient.invalidateQueries(['admin-users']),
   });
+  const saveAccess = useMutation(
+    async () => {
+      if (!manageTarget) return;
+      if (manageTarget.planId && (manageTarget.planId !== manageTarget.originalPlanId || manageTarget.extendExpiry || manageTarget.resetCustomLimits)) {
+        await api.post(`/admin/users/${manageTarget.id}/plan`, {
+          planId: manageTarget.planId,
+          resetCustomLimits: manageTarget.resetCustomLimits,
+          extendExpiry: manageTarget.extendExpiry,
+        });
+      }
+      await api.patch(`/admin/users/${manageTarget.id}/access`, {
+        inboxIqOverride: manageTarget.inboxIqOverride || null,
+        customMaxEmailsPerDay: manageTarget.maxEmailsPerDay ? Number(manageTarget.maxEmailsPerDay) : null,
+        customMaxCampaignsPerDay: manageTarget.maxCampaignsPerDay ? Number(manageTarget.maxCampaignsPerDay) : null,
+      });
+    },
+    {
+      onSuccess: () => {
+        queryClient.invalidateQueries(['admin-users']);
+        setManageTarget(null);
+        setManageError('');
+      },
+      onError: (err: { response?: { data?: { error?: string } } }) => {
+        setManageError(err.response?.data?.error ?? 'Failed to update subscription');
+      },
+    }
+  );
   const activate = useMutation((id: string) => api.post(`/admin/users/${id}/activate`), {
     onSuccess: () => queryClient.invalidateQueries(['admin-users']),
   });
@@ -194,7 +236,7 @@ export default function AdminUsersPage() {
                     <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">Email</th>
                     <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">Name</th>
                     <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">Status</th>
-                    <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">License</th>
+                    <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">Plan</th>
                     <th className="text-left py-4 px-4 text-xs font-medium tracking-wider text-neutral-500 font-sans normal-case whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
@@ -204,7 +246,12 @@ export default function AdminUsersPage() {
                     email: string;
                     name: string | null;
                     status: string;
-                    license: { licenseKey: string; status: string; expiresAt: string } | null;
+                    license: { licenseKey: string; status: string; expiresAt: string; maxEmailsPerDay?: number; maxCampaignsPerDay?: number } | null;
+                    plan?: { id: string; name: string; features?: { inboxIq?: string } } | null;
+                    planId?: string | null;
+                    inboxIqOverride?: string | null;
+                    customMaxEmailsPerDay?: number | null;
+                    customMaxCampaignsPerDay?: number | null;
                   }) => (
                     <tr key={u.id} className="border-b border-white/[0.06] hover:bg-white/[0.03] transition-colors">
                       <td className="py-4 px-4 align-top min-w-0">
@@ -220,13 +267,38 @@ export default function AdminUsersPage() {
                           {u.status}
                         </span>
                       </td>
-                      <td className="py-4 px-4 align-top text-neutral-500 font-mono text-sm min-w-0">
-                        <span className="truncate block min-w-0" title={u.license?.licenseKey ?? '—'}>
+                      <td className="py-4 px-4 align-top text-neutral-300 text-sm min-w-0">
+                        <span className="truncate block min-w-0">{u.plan?.name ?? '—'}</span>
+                        <span className="truncate block min-w-0 text-neutral-500 text-xs">
+                          InboxIQ {u.inboxIqOverride ?? u.plan?.features?.inboxIq ?? 'plan'}
+                          {u.customMaxEmailsPerDay ? ` · ${u.customMaxEmailsPerDay}/day` : ''}
+                        </span>
+                        <span className="truncate block min-w-0 text-neutral-500 font-mono text-xs" title={u.license?.licenseKey ?? '—'}>
                           {u.license ? `${u.license.licenseKey?.slice(0, 12)}...` : '—'}
                         </span>
                       </td>
                       <td className="py-4 px-4 align-top whitespace-nowrap">
                         <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            onClick={() => {
+                              setManageError('');
+                              setManageTarget({
+                                id: u.id,
+                                email: u.email,
+                                planId: u.planId ?? u.plan?.id ?? '',
+                                originalPlanId: u.planId ?? u.plan?.id ?? '',
+                                inboxIqOverride: u.inboxIqOverride ?? '',
+                                maxEmailsPerDay: u.customMaxEmailsPerDay != null ? String(u.customMaxEmailsPerDay) : '',
+                                maxCampaignsPerDay: u.customMaxCampaignsPerDay != null ? String(u.customMaxCampaignsPerDay) : '',
+                                extendExpiry: false,
+                                resetCustomLimits: false,
+                              });
+                            }}
+                            className="text-sm text-primary-400 hover:text-primary-300 font-medium"
+                          >
+                            Manage plan
+                          </button>
+                          <span className="text-neutral-600">|</span>
                           <button
                             onClick={() => impersonate.mutate(u.id)}
                             disabled={impersonate.isLoading}
@@ -284,6 +356,91 @@ export default function AdminUsersPage() {
           )}
         </div>
       </div>
+
+      {manageTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => !saveAccess.isLoading && setManageTarget(null)}>
+          <div className="tactical-card rounded-lg w-full max-w-lg p-6" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-heading text-lg font-semibold text-neutral-100 mb-2 tracking-tight">Manage subscription</h3>
+            <p className="text-neutral-500 text-sm mb-4 font-sans">{manageTarget.email}</p>
+            <div className="space-y-3 mb-4">
+              <div>
+                <label className="tactical-label mb-1.5 normal-case text-neutral-400">Plan</label>
+                <select
+                  className="tactical-input"
+                  value={manageTarget.planId}
+                  onChange={(e) => setManageTarget({ ...manageTarget, planId: e.target.value })}
+                >
+                  <option value="">Select a plan</option>
+                  {plans.map((plan) => (
+                    <option key={plan.id} value={plan.id}>{plan.name} ({plan.code})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="tactical-label mb-1.5 normal-case text-neutral-400">InboxIQ access</label>
+                <select
+                  className="tactical-input"
+                  value={manageTarget.inboxIqOverride}
+                  onChange={(e) => setManageTarget({ ...manageTarget, inboxIqOverride: e.target.value })}
+                >
+                  <option value="">Follow plan</option>
+                  <option value="none">Disabled</option>
+                  <option value="standard">Standard</option>
+                  <option value="full">Full</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="tactical-label mb-1.5 normal-case text-neutral-400">Custom emails/day</label>
+                  <input
+                    className="tactical-input"
+                    type="number"
+                    min={1}
+                    placeholder="Use plan limit"
+                    value={manageTarget.maxEmailsPerDay}
+                    onChange={(e) => setManageTarget({ ...manageTarget, maxEmailsPerDay: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="tactical-label mb-1.5 normal-case text-neutral-400">Custom campaigns/day</label>
+                  <input
+                    className="tactical-input"
+                    type="number"
+                    min={1}
+                    placeholder="Use plan limit"
+                    value={manageTarget.maxCampaignsPerDay}
+                    onChange={(e) => setManageTarget({ ...manageTarget, maxCampaignsPerDay: e.target.value })}
+                  />
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-sm text-neutral-300">
+                <input
+                  type="checkbox"
+                  checked={manageTarget.extendExpiry}
+                  onChange={(e) => setManageTarget({ ...manageTarget, extendExpiry: e.target.checked })}
+                />
+                Extend license expiry by the plan duration
+              </label>
+              <label className="flex items-center gap-2 text-sm text-neutral-300">
+                <input
+                  type="checkbox"
+                  checked={manageTarget.resetCustomLimits}
+                  onChange={(e) => setManageTarget({ ...manageTarget, resetCustomLimits: e.target.checked, maxEmailsPerDay: e.target.checked ? '' : manageTarget.maxEmailsPerDay, maxCampaignsPerDay: e.target.checked ? '' : manageTarget.maxCampaignsPerDay })}
+                />
+                Reset custom sending limits to the selected plan
+              </label>
+              <p className="text-xs text-neutral-500">Changes apply immediately to this account, including InboxIQ access and daily sending caps.</p>
+              {manageError && <p className="text-sm text-red-400">{manageError}</p>}
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button type="button" className="tactical-btn-ghost rounded text-sm" onClick={() => setManageTarget(null)} disabled={saveAccess.isLoading}>Cancel</button>
+              <button type="button" className="tactical-btn-primary rounded text-sm" onClick={() => saveAccess.mutate()} disabled={saveAccess.isLoading || !manageTarget.planId}>
+                {saveAccess.isLoading ? 'Saving…' : 'Save changes'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {resetTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => !resetPassword.isLoading && setResetTarget(null)}>

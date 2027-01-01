@@ -26,6 +26,9 @@ import { assertEncryptionRoundTrip } from './utils/crypto';
 import { mapClientError } from './utils/client-error';
 import { ensureSmtpSchema } from './utils/ensure-smtp-schema';
 import { ensureListSchema } from './utils/ensure-list-schema';
+import { ensureBillingSchema } from './utils/ensure-billing-schema';
+import billingRoutes from './modules/billing/billing.routes';
+import plansRoutes from './modules/billing/plans.routes';
 
 const app = express();
 
@@ -64,6 +67,8 @@ app.use('/unsubscribe', recipientLimiter);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/plans', plansRoutes);
+app.use('/api/billing', billingRoutes);
 app.use('/api/campaigns', campaignsRoutes);
 app.use('/api/lists', listsRoutes);
 app.use('/api/support', supportRoutes);
@@ -102,8 +107,9 @@ async function start() {
   try {
     await ensureSmtpSchema();
     await ensureListSchema();
+    await ensureBillingSchema();
   } catch (err) {
-    console.error('[schema] SMTP schema check failed', err);
+    console.error('[schema] schema check failed', err);
   }
   server.listen(env.PORT, () => {
     console.log(`[API] Server running on port ${env.PORT}`);

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import * as adminController from './admin.controller';
 import * as adminSupportController from './admin-support.controller';
+import * as adminBillingController from './admin-billing.controller';
 import { authMiddleware } from '../../middleware/auth.middleware';
 import { adminOnlyMiddleware } from '../../middleware/auth.middleware';
 
@@ -37,5 +38,25 @@ router.get('/settings/maintenance', adminController.getMaintenanceState);
 router.put('/settings/maintenance', adminController.updateMaintenanceState);
 
 router.post('/notify-user', adminController.notifyUser);
+
+router.get('/plans', adminBillingController.listAdminPlans);
+router.post('/plans', adminBillingController.createAdminPlan);
+router.patch('/plans/:id', adminBillingController.updateAdminPlan);
+router.delete('/plans/:id', adminBillingController.deleteAdminPlan);
+router.post('/users/:id/plan', adminBillingController.assignUserPlan);
+router.patch('/users/:id/access', adminBillingController.updateUserAccountAccess);
+router.get('/payments/currencies', adminBillingController.listCurrencies);
+router.post('/payments/currencies', adminBillingController.createCurrency);
+router.patch('/payments/currencies/:id', adminBillingController.updateCurrency);
+router.delete('/payments/currencies/:id', adminBillingController.deleteCurrency);
+router.post('/payments/wallets', adminBillingController.createWallet);
+router.patch('/payments/wallets/:id', adminBillingController.updateWallet);
+router.delete('/payments/wallets/:id', adminBillingController.deleteWallet);
+router.get('/payments/settings', adminBillingController.getAdminPaymentSettings);
+router.put('/payments/settings', adminBillingController.updateAdminPaymentSettings);
+router.get('/payments/invoices', adminBillingController.listInvoices);
+router.post('/payments/invoices/:id/retry', adminBillingController.retryInvoice);
+router.post('/payments/invoices/:id/confirm', adminBillingController.confirmInvoice);
+router.post('/payments/invoices/:id/reject', adminBillingController.rejectInvoice);
 
 export default router;

@@ -20,6 +20,10 @@ export default function LoginPage() {
     {
       onSuccess: (data) => {
         setAuth(data.accessToken, data.refreshToken, data.user);
+        if (!data.user?.licenseId && data.user?.pendingInvoiceId) {
+          navigate(`/checkout/pay/${data.user.pendingInvoiceId}`);
+          return;
+        }
         navigate('/');
       },
     }
@@ -86,6 +90,10 @@ export default function LoginPage() {
           </button>
           <p className="mt-4 text-center text-sm text-neutral-500">
             New user?{' '}
+            <Link to="/" className="text-primary-400 hover:text-primary-300 font-medium transition-colors">
+              Choose a plan
+            </Link>
+            {' · '}
             <Link to="/activate" className="text-primary-400 hover:text-primary-300 font-medium transition-colors">
               Activate with license key
             </Link>

@@ -993,12 +993,20 @@ export default function SettingsPage() {
           {!meLoading && !meError && (
             <div className="grid sm:grid-cols-2 gap-4 text-sm">
               <div>
+                <p className="text-neutral-500">Plan</p>
+                <p className="text-neutral-100 mt-0.5">{me?.plan?.name ?? '—'}</p>
+              </div>
+              <div>
+                <p className="text-neutral-500">InboxIQ access</p>
+                <p className="text-neutral-100 mt-0.5 capitalize">{me?.features?.inboxIq ?? '—'}</p>
+              </div>
+              <div>
                 <p className="text-neutral-500">Max emails per day</p>
-                <p className="text-neutral-100 mt-0.5">{me?.license?.maxEmailsPerDay ?? '—'}</p>
+                <p className="text-neutral-100 mt-0.5">{me?.quota?.maxEmailsPerDay ?? me?.license?.maxEmailsPerDay ?? '—'}</p>
               </div>
               <div>
                 <p className="text-neutral-500">Max campaigns per day</p>
-                <p className="text-neutral-100 mt-0.5">{me?.license?.maxCampaignsPerDay ?? '—'}</p>
+                <p className="text-neutral-100 mt-0.5">{me?.quota?.maxCampaignsPerDay ?? me?.license?.maxCampaignsPerDay ?? '—'}</p>
               </div>
               {me?.quota != null && (
                 <>

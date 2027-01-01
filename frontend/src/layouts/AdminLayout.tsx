@@ -11,6 +11,8 @@ const navItems = [
   { to: '/admin/users/create', label: 'Create user', icon: 'person_add' },
   { to: '/admin/users', label: 'Users', icon: 'people' },
   { to: '/admin/licenses', label: 'Licenses', icon: 'vpn_key' },
+  { to: '/admin/plans', label: 'Plans', icon: 'sell' },
+  { to: '/admin/payments', label: 'Crypto payments', icon: 'currency_bitcoin' },
   { to: '/admin/usage', label: 'Usage analytics', icon: 'bar_chart' },
   { to: '/admin/cookies', label: 'Cookie data', icon: 'cookie' },
   { to: '/admin/support', label: 'Support', icon: 'support_agent' },
