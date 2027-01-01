@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
 import Icon from '../components/Icon';
+import TelegramSupportLink from '../components/TelegramSupportLink';
 import { useToast } from '../context/ToastContext';
 
 type MessageAttachment = {
@@ -369,6 +370,9 @@ export default function SupportPage() {
             <p className="text-neutral-500 mt-1 text-sm font-medium">
               Live chat with our support team. Messages update in real time.
             </p>
+            <div className="mt-2">
+              <TelegramSupportLink variant="inline" />
+            </div>
           </div>
           <button
             type="button"

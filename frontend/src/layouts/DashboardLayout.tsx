@@ -7,6 +7,7 @@ import SidebarNavLink from '../components/SidebarNavLink';
 import Icon from '../components/Icon';
 import { ADMIN_IMPERSONATION_RESTORE_KEY } from '../constants';
 import { api, clearSsoCookie } from '../services/api';
+import TelegramSupportLink from '../components/TelegramSupportLink';
 
 function getImpersonationRestore(): {
   accessToken: string;
@@ -193,6 +194,10 @@ export default function DashboardLayout() {
         ))}
       </nav>
 
+      <div className="px-3 pb-2">
+        <TelegramSupportLink variant="compact" className="px-2 py-2 rounded-lg hover:bg-white/[0.04]" />
+      </div>
+
       {/* Profile */}
       <div className="p-2 border-t border-white/[0.08]">
         <div
@@ -343,6 +348,14 @@ export default function DashboardLayout() {
               />
             ))}
           </nav>
+
+          <div className="px-2 pb-2">
+            <TelegramSupportLink
+              variant="compact"
+              className="justify-center group-hover:justify-start px-2 py-2 rounded-lg hover:bg-white/[0.04]"
+              labelClassName="hidden group-hover:inline"
+            />
+          </div>
 
           {/* Profile */}
           <div className="p-2 border-t border-white/[0.08]">

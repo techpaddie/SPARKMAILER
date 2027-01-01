@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import Icon from '../components/Icon';
 import { api } from '../services/api';
 import { resolvePublicFeatures } from '../lib/planFeatures';
+import TelegramSupportLink from '../components/TelegramSupportLink';
+import { usePublicSupport } from '../hooks/usePublicSupport';
 
 const TYPING_LINES = [
   '> smtp.rotate() // health-weighted',
@@ -169,6 +171,7 @@ export default function HomePage() {
     retry: 1,
   });
   const plans = livePlans && livePlans.length > 0 ? livePlans : FALLBACK_PLANS;
+  const { data: support } = usePublicSupport();
 
   return (
     <div className="min-h-screen bg-transparent text-neutral-100 relative premium-page">
@@ -312,6 +315,12 @@ export default function HomePage() {
             <Link to="/status" className="text-primary-400 hover:text-primary-300 font-medium">
               Status
             </Link>
+            {support?.telegramSupportUrl ? (
+              <>
+                {' · '}
+                <TelegramSupportLink variant="inline" />
+              </>
+            ) : null}
           </p>
         </div>
       </footer>

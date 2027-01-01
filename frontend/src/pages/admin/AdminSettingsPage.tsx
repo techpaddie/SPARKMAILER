@@ -28,6 +28,12 @@ type MaintenanceState = {
   updatedAt: string | null;
 };
 
+type AppSupportSettings = {
+  telegramSupportUrl: string | null;
+  telegramHandle: string | null;
+  updatedAt: string | null;
+};
+
 const SYSTEM_CONTROLS = [
   {
     title: 'Create user & license',
@@ -91,6 +97,11 @@ export default function AdminSettingsPage() {
     () => api.get('/admin/settings/maintenance').then((r) => r.data),
     { refetchOnWindowFocus: true }
   );
+  const { data: appSupport } = useQuery<AppSupportSettings>(
+    ['admin-settings-app'],
+    () => api.get('/admin/settings/app').then((r) => r.data),
+    { refetchOnWindowFocus: true }
+  );
 
   const updateMaintenance = useMutation(
     (payload: {
@@ -102,6 +113,16 @@ export default function AdminSettingsPage() {
     {
       onSuccess: () => {
         queryClient.invalidateQueries(['admin-settings-maintenance']);
+      },
+    }
+  );
+
+  const updateAppSupport = useMutation(
+    (payload: { telegramSupportUrl: string | null }) => api.put('/admin/settings/app', payload),
+    {
+      onSuccess: () => {
+        queryClient.invalidateQueries(['admin-settings-app']);
+        queryClient.invalidateQueries(['public-support']);
       },
     }
   );
@@ -141,8 +162,11 @@ export default function AdminSettingsPage() {
 
   const [saved, setSaved] = useState(false);
   const [maintenanceSaved, setMaintenanceSaved] = useState(false);
+  const [supportSaved, setSupportSaved] = useState(false);
+  const [telegramSupportUrl, setTelegramSupportUrl] = useState('');
   const error = (updateSmtp.error as { response?: { data?: { error?: string } } })?.response?.data?.error;
   const maintenanceError = (updateMaintenance.error as { response?: { data?: { error?: string } } })?.response?.data?.error;
+  const supportError = (updateAppSupport.error as { response?: { data?: { error?: string } } })?.response?.data?.error;
   const [maintenanceForm, setMaintenanceForm] = useState({
     enabled: false,
     message: '',
@@ -175,6 +199,11 @@ export default function AdminSettingsPage() {
     });
   }, [maintenance?.updatedAt]);
 
+  useEffect(() => {
+    if (!appSupport) return;
+    setTelegramSupportUrl(appSupport.telegramSupportUrl ?? '');
+  }, [appSupport?.updatedAt, appSupport?.telegramSupportUrl]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setSaved(false);
@@ -198,6 +227,16 @@ export default function AdminSettingsPage() {
         setForm((f) => ({ ...f, password: '' }));
       },
     });
+  };
+
+  const handleSupportSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSupportSaved(false);
+    updateAppSupport.reset();
+    updateAppSupport.mutate(
+      { telegramSupportUrl: telegramSupportUrl.trim() || null },
+      { onSuccess: () => setSupportSaved(true) }
+    );
   };
 
   const handleMaintenanceSubmit = (e: React.FormEvent) => {
@@ -255,6 +294,36 @@ export default function AdminSettingsPage() {
               </Link>
             ))}
           </div>
+        </section>
+
+        <section className="mb-10">
+          <h2 className="font-heading font-semibold text-lg text-neutral-100 mb-1 flex items-center gap-2 tracking-tight">
+            <Icon name="support_agent" size={22} className="text-amber-500/80" />
+            Telegram support
+          </h2>
+          <p className="text-neutral-500 text-sm mb-6">
+            This link is used across checkout, contact, and the rest of the app. Leave it blank to hide Telegram support.
+          </p>
+          <form onSubmit={handleSupportSubmit} className="tactical-card rounded-xl p-6 border-t-2 border-t-amber-500/40">
+            <label className="tactical-label mb-1.5 normal-case text-neutral-400">Telegram username or link</label>
+            <input
+              type="text"
+              value={telegramSupportUrl}
+              onChange={(e) => setTelegramSupportUrl(e.target.value)}
+              className="tactical-input"
+              placeholder="@support or https://t.me/support"
+            />
+            <p className="text-xs text-neutral-500 mt-2">
+              Accepts @username, username, t.me/username, or a full Telegram link.
+            </p>
+            {supportError ? <p className="text-red-400 text-sm mt-4">{supportError}</p> : null}
+            {supportSaved ? <p className="text-emerald-400 text-sm mt-4 flex items-center gap-2"><Icon name="check_circle" size={18} /> Telegram support link saved.</p> : null}
+            <div className="mt-6">
+              <button type="submit" disabled={updateAppSupport.isLoading} className="tactical-btn-primary rounded-lg text-sm">
+                {updateAppSupport.isLoading ? 'Saving…' : 'Save Telegram support'}
+              </button>
+            </div>
+          </form>
         </section>
 
         {/* Maintenance mode controls */}

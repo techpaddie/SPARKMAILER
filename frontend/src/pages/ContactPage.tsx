@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import Icon from '../components/Icon';
+import TelegramIcon from '../components/TelegramIcon';
+import { usePublicSupport } from '../hooks/usePublicSupport';
 
-const TELEGRAM_HANDLE = 'xann3k';
 const SUPPORT_EMAIL = 'slattybenzo@protonmail.com';
 
 export default function ContactPage() {
@@ -12,6 +13,9 @@ export default function ContactPage() {
   const [message, setMessage] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
+  const { data: support } = usePublicSupport();
+  const telegramUrl = support?.telegramSupportUrl ?? null;
+  const telegramHandle = support?.telegramHandle ?? null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,10 +34,6 @@ export default function ContactPage() {
     window.location.href = mailto;
     setSubmitted(true);
   };
-
-  const telegramUrl = TELEGRAM_HANDLE.startsWith('http')
-    ? TELEGRAM_HANDLE
-    : `https://t.me/${TELEGRAM_HANDLE.replace(/^@/, '')}`;
 
   return (
     <div className="min-h-screen bg-black text-neutral-100">
@@ -121,25 +121,27 @@ export default function ContactPage() {
             )}
           </section>
 
-          {/* Telegram for payment */}
-          <section className="tactical-card rounded-xl border-t-2 border-t-cyan-500/40 p-6 sm:p-8">
-            <h2 className="font-heading text-lg font-semibold text-neutral-100 flex items-center gap-2 tracking-tight mb-2">
-              <span className="text-2xl" aria-hidden>✈</span>
-              Telegram – payments & quick support
-            </h2>
-            <p className="text-sm text-neutral-500 font-sans mb-6">
-              For license purchases, invoicing, or fast replies, message us on Telegram.
-            </p>
-            <a
-              href={telegramUrl}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="inline-flex items-center gap-3 px-5 py-3 rounded-lg bg-[#0088cc]/20 border border-[#0088cc]/40 text-cyan-300 hover:bg-[#0088cc]/30 transition-colors font-medium"
-            >
-              <span className="text-xl" aria-hidden>✈</span>
-              Open Telegram
-            </a>
-          </section>
+          {telegramUrl && (
+            <section className="tactical-card rounded-xl border-t-2 border-t-cyan-500/40 p-6 sm:p-8">
+              <h2 className="font-heading text-lg font-semibold text-neutral-100 flex items-center gap-2 tracking-tight mb-2">
+                <TelegramIcon size={22} className="text-cyan-300" />
+                Telegram – payments & quick support
+              </h2>
+              <p className="text-sm text-neutral-500 font-sans mb-6">
+                For license purchases, invoicing, or fast replies, message us on Telegram
+                {telegramHandle ? ` @${telegramHandle}.` : '.'}
+              </p>
+              <a
+                href={telegramUrl}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="inline-flex items-center gap-3 px-5 py-3 rounded-lg bg-[#0088cc]/20 border border-[#0088cc]/40 text-cyan-300 hover:bg-[#0088cc]/30 transition-colors font-medium"
+              >
+                <TelegramIcon size={20} />
+                Open Telegram
+              </a>
+            </section>
+          )}
         </div>
 
         <p className="mt-10 text-center text-sm text-neutral-500">

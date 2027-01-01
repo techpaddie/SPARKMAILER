@@ -36,6 +36,8 @@ router.get('/settings/smtp', adminController.getSystemSmtp);
 router.put('/settings/smtp', adminController.updateSystemSmtp);
 router.get('/settings/maintenance', adminController.getMaintenanceState);
 router.put('/settings/maintenance', adminController.updateMaintenanceState);
+router.get('/settings/app', adminController.getAppSettings);
+router.put('/settings/app', adminController.updateAppSettings);
 
 router.post('/notify-user', adminController.notifyUser);
 

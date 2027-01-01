@@ -18,6 +18,7 @@ import cookiesRoutes from './modules/cookies/cookies.routes';
 import dashboardRoutes from './modules/dashboard/dashboard.routes';
 import deliverabilityRoutes from './modules/deliverability/deliverability.routes';
 import publicStatusRoutes from './modules/public-status/public-status.routes';
+import publicSupportRoutes from './modules/public-support/public-support.routes';
 import unsubscribeRoutes from './modules/unsubscribe/unsubscribe.routes';
 import trackingRoutes from './modules/tracking/tracking.routes';
 import { attachWebSocketGateway, broadcastToUser } from './realtime/ws-gateway';
@@ -27,6 +28,7 @@ import { mapClientError } from './utils/client-error';
 import { ensureSmtpSchema } from './utils/ensure-smtp-schema';
 import { ensureListSchema } from './utils/ensure-list-schema';
 import { ensureBillingSchema } from './utils/ensure-billing-schema';
+import { ensureAppSchema } from './utils/ensure-app-schema';
 import billingRoutes from './modules/billing/billing.routes';
 import plansRoutes from './modules/billing/plans.routes';
 
@@ -78,6 +80,7 @@ app.use('/api/cookies', cookiesRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/deliverability', deliverabilityRoutes);
 app.use('/api/public/status', publicStatusRoutes);
+app.use('/api/public/support', publicSupportRoutes);
 app.use('/unsubscribe', unsubscribeRoutes);
 app.use('/track', trackingRoutes);
 
@@ -108,6 +111,7 @@ async function start() {
     await ensureSmtpSchema();
     await ensureListSchema();
     await ensureBillingSchema();
+    await ensureAppSchema();
   } catch (err) {
     console.error('[schema] schema check failed', err);
   }

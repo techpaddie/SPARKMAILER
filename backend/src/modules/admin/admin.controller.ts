@@ -12,6 +12,11 @@ import type { AuthenticatedRequest } from '../../middleware/types';
 import { zodErrorMessage } from '../../utils/zod-error';
 import { cleanDisplayName } from '../../services/email-headers.service';
 import { serializePlan } from '../../services/plan.service';
+import {
+  APP_SETTINGS_ID,
+  normalizeTelegramSupportUrl,
+  telegramHandleFromUrl,
+} from '../../utils/telegram-support';
 
 const createLicenseSchema = z.object({
   expiresAt: z.string().transform((s) => new Date(s)),
@@ -632,6 +637,50 @@ export async function updateMaintenanceState(req: AuthenticatedRequest, res: Res
     message: updated.message ?? null,
     plannedStartAt: updated.plannedStartAt ?? null,
     plannedEndAt: updated.plannedEndAt ?? null,
+    updatedAt: updated.updatedAt,
+  });
+}
+
+const appSettingsSchema = z.object({
+  telegramSupportUrl: z.string().max(200).nullable().optional(),
+});
+
+export async function getAppSettings(_req: AuthenticatedRequest, res: Response) {
+  const settings = await prisma.appSettings.findUnique({ where: { id: APP_SETTINGS_ID } });
+  const telegramSupportUrl = settings?.telegramSupportUrl ?? null;
+  res.json({
+    telegramSupportUrl,
+    telegramHandle: telegramHandleFromUrl(telegramSupportUrl),
+    updatedAt: settings?.updatedAt ?? null,
+  });
+}
+
+export async function updateAppSettings(req: AuthenticatedRequest, res: Response) {
+  const parsed = appSettingsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: formatZodError(parsed.error) });
+    return;
+  }
+
+  const raw = parsed.data.telegramSupportUrl;
+  let telegramSupportUrl: string | null = null;
+  if (typeof raw === 'string' && raw.trim()) {
+    telegramSupportUrl = normalizeTelegramSupportUrl(raw);
+    if (!telegramSupportUrl) {
+      res.status(400).json({ error: 'Enter a Telegram username or t.me link' });
+      return;
+    }
+  }
+
+  const updated = await prisma.appSettings.upsert({
+    where: { id: APP_SETTINGS_ID },
+    create: { id: APP_SETTINGS_ID, telegramSupportUrl },
+    update: { telegramSupportUrl },
+  });
+
+  res.json({
+    telegramSupportUrl: updated.telegramSupportUrl,
+    telegramHandle: telegramHandleFromUrl(updated.telegramSupportUrl),
     updatedAt: updated.updatedAt,
   });
 }

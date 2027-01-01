@@ -493,6 +493,12 @@ model CookieConsent {
   @@index([createdAt])
 }
 
+model AppSettings {
+  id                   String   @id
+  telegramSupportUrl   String?
+  updatedAt            DateTime @updatedAt
+}
+
 model MaintenanceState {
   id                String   @id @default(uuid())
   enabled           Boolean  @default(false)
