@@ -4,6 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, apiErrorMessage } from '../services/api';
 import { useAuthStore } from '../context/authStore';
 import Icon from '../components/Icon';
+import CurrencyIcon from '../components/CurrencyIcon';
 
 type Plan = {
   id: string;
@@ -136,9 +137,9 @@ export default function CheckoutPage() {
 
   if (paying) {
     return (
-      <div className="min-h-screen bg-black text-neutral-100 px-4 py-12">
+      <div className="min-h-screen bg-transparent text-neutral-100 px-4 py-12 premium-page">
         <div className="max-w-xl mx-auto">
-          <Link to="/" className="text-sm text-neutral-500 hover:text-neutral-300">Back to home</Link>
+          <Link to="/" className="text-sm text-neutral-500 hover:text-neutral-300 transition-colors">Back to home</Link>
           <h1 className="font-heading text-3xl font-bold mt-6 mb-2">Complete crypto payment</h1>
           <p className="text-neutral-500 mb-8">Send the exact amount, then paste the transaction hash.</p>
           {!userAuth?.accessToken ? (
@@ -146,18 +147,22 @@ export default function CheckoutPage() {
           ) : !invoice ? (
             <p className="text-neutral-500">Loading invoice…</p>
           ) : (
-            <div className="tactical-card rounded-xl p-6 space-y-5 border-t-2 border-t-primary-500/40">
+            <div className="tactical-card rounded-2xl p-6 space-y-5 border-t-2 border-t-primary-500/40">
               <div>
                 <p className="text-neutral-500 text-sm">Plan</p>
                 <p className="text-neutral-100 font-semibold">{invoice.plan.name} · ${invoice.priceUsd}</p>
               </div>
               <div>
                 <p className="text-neutral-500 text-sm">Pay with</p>
-                <p className="text-neutral-100">{invoice.currency.name} ({invoice.currency.network})</p>
+                <p className="text-neutral-100 inline-flex items-center gap-2">
+                  <CurrencyIcon code={invoice.currency.code} network={invoice.currency.network} size={28} />
+                  {invoice.currency.name} ({invoice.currency.network})
+                </p>
               </div>
               <div>
                 <p className="text-neutral-500 text-sm">Amount</p>
                 <div className="flex items-center gap-2">
+                  <CurrencyIcon code={invoice.currency.code} network={invoice.currency.network} size={22} />
                   <p className="font-mono text-lg text-primary-400">{invoice.cryptoAmount} {invoice.currency.code}</p>
                   <button type="button" className="text-neutral-500 hover:text-neutral-200" onClick={() => void copy(invoice.cryptoAmount, 'amount')}>
                     <Icon name="content_copy" size={16} />
@@ -206,16 +211,16 @@ export default function CheckoutPage() {
   }
 
   return (
-    <div className="min-h-screen bg-black text-neutral-100 px-4 py-12">
+    <div className="min-h-screen bg-transparent text-neutral-100 px-4 py-12 premium-page">
       <div className="max-w-xl mx-auto">
-        <Link to="/" className="text-sm text-neutral-500 hover:text-neutral-300">Back to home</Link>
+        <Link to="/" className="text-sm text-neutral-500 hover:text-neutral-300 transition-colors">Back to home</Link>
         <h1 className="font-heading text-3xl font-bold mt-6 mb-2">Checkout</h1>
         <p className="text-neutral-500 mb-8">Create your account and pay with cryptocurrency.</p>
         {!plan ? (
           <p className="text-neutral-500">Loading plan…</p>
         ) : (
           <form
-            className="tactical-card rounded-xl p-6 space-y-4 border-t-2 border-t-primary-500/40"
+            className="tactical-card rounded-2xl p-6 space-y-4 border-t-2 border-t-primary-500/40"
             onSubmit={(e) => {
               e.preventDefault();
               setError('');
@@ -241,19 +246,26 @@ export default function CheckoutPage() {
             </div>
             <div>
               <label className="tactical-label mb-1.5 normal-case text-neutral-400">Cryptocurrency</label>
-              <select
-                value={currencyId}
-                onChange={(e) => setCurrencyId(e.target.value)}
-                className="tactical-input px-4 py-3 rounded"
-                required
-              >
-                <option value="">Select a coin</option>
-                {(methodsData?.methods ?? []).map((method) => (
-                  <option key={method.id} value={method.id}>
-                    {method.name} ({method.network})
-                  </option>
-                ))}
-              </select>
+              <div className="grid gap-2">
+                {(methodsData?.methods ?? []).map((method) => {
+                  const selected = currencyId === method.id;
+                  return (
+                    <button
+                      key={method.id}
+                      type="button"
+                      onClick={() => setCurrencyId(method.id)}
+                      className={`coin-chip w-full justify-start rounded-xl px-3 py-3 ${selected ? 'coin-chip-active' : ''}`}
+                    >
+                      <CurrencyIcon code={method.code} network={method.network} size={28} />
+                      <span className="text-left">
+                        <span className="block text-neutral-100">{method.name}</span>
+                        <span className="block text-xs text-neutral-500">{method.code} · {method.network}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <input type="hidden" value={currencyId} required readOnly />
               {methodsFetched && !methodsData?.checkoutAvailable && (
                 <p className="text-amber-400 text-sm mt-2">Crypto checkout is not configured yet. Please contact support.</p>
               )}
@@ -261,7 +273,7 @@ export default function CheckoutPage() {
             {error && <p className="text-sm text-red-400">{error}</p>}
             <button
               type="submit"
-              disabled={checkout.isLoading || !methodsData?.checkoutAvailable}
+              disabled={checkout.isLoading || !methodsData?.checkoutAvailable || !currencyId}
               className="tactical-btn-primary w-full py-3 rounded disabled:opacity-50"
             >
               {checkout.isLoading ? 'Creating invoice…' : 'Continue to payment'}

@@ -30,7 +30,7 @@ export default function AdminLoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-black px-4 bg-grid-subtle bg-grid">
+    <div className="min-h-screen flex items-center justify-center bg-transparent px-4 bg-grid-subtle bg-grid premium-page">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
           <div className="flex items-center justify-center gap-3 mb-2">
@@ -39,7 +39,7 @@ export default function AdminLoginPage() {
           </div>
           <p className="tactical-label mt-2 normal-case text-neutral-500">Administrator access only</p>
         </div>
-        <form onSubmit={handleSubmit} className="tactical-card border-t-2 border-t-amber-500/50 rounded-lg p-8">
+        <form onSubmit={handleSubmit} className="tactical-card border-t-2 border-t-amber-500/50 rounded-2xl p-8">
           <h2 className="font-heading text-xl font-semibold mb-6 text-neutral-100 tracking-tight">Admin sign in</h2>
           {sessionExpired ? (
             <p className="mb-4 text-sm text-amber-200">Your session expired. Sign in again to continue.</p>

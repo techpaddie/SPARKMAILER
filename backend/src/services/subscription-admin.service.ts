@@ -132,12 +132,22 @@ export async function updateUserAccess(
     },
   });
 
-  if (user.licenseId && (customMaxEmailsPerDay !== undefined || customMaxCampaignsPerDay !== undefined || input.maxEmailsPerDay || input.maxCampaignsPerDay)) {
-    const [license, plan] = await Promise.all([
-      prisma.license.findUnique({ where: { id: user.licenseId } }),
-      user.planId ? prisma.plan.findUnique({ where: { id: user.planId } }) : Promise.resolve(null),
-    ]);
+  if (customMaxEmailsPerDay !== undefined || customMaxCampaignsPerDay !== undefined || input.maxEmailsPerDay || input.maxCampaignsPerDay) {
+    const license = user.licenseId
+      ? await prisma.license.findUnique({ where: { id: user.licenseId } })
+      : await prisma.license.findFirst({
+          where: { assignedEmail: { equals: user.email, mode: 'insensitive' }, status: 'ACTIVE' },
+          orderBy: { createdAt: 'desc' },
+        });
+    const plan = user.planId
+      ? await prisma.plan.findUnique({ where: { id: user.planId } })
+      : license?.planId
+        ? await prisma.plan.findUnique({ where: { id: license.planId } })
+        : null;
     if (license) {
+      if (!user.licenseId) {
+        await prisma.user.update({ where: { id: user.id }, data: { licenseId: license.id, planId: user.planId ?? license.planId } });
+      }
       await prisma.license.update({
         where: { id: license.id },
         data: {

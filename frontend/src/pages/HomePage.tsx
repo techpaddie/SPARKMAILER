@@ -169,16 +169,16 @@ export default function HomePage() {
   const plans = livePlans && livePlans.length > 0 ? livePlans : FALLBACK_PLANS;
 
   return (
-    <div className="min-h-screen bg-black text-neutral-100 relative">
+    <div className="min-h-screen bg-transparent text-neutral-100 relative premium-page">
       <HackerTypingBackground />
       {/* Hero */}
       <header className="relative z-10 border-b border-white/[0.08] bg-grid-subtle bg-grid">
         <div className="max-w-6xl mx-auto px-6 py-16 sm:py-24">
           <div className="text-center max-w-3xl mx-auto">
-            <Link to="/" className="inline-block mb-6">
-              <img src="/logo.png" alt="SparkMailer" className="h-12 w-auto object-contain mx-auto" />
+            <Link to="/" className="inline-block mb-6 animate-fade-in">
+              <img src="/logo.png" alt="SparkMailer" className="h-12 w-auto object-contain mx-auto drop-shadow-[0_0_24px_rgba(16,185,129,0.25)]" />
             </Link>
-            <h1 className="font-heading text-4xl sm:text-5xl font-bold tracking-tight text-neutral-50">
+            <h1 className="font-heading text-4xl sm:text-5xl font-bold tracking-tight text-neutral-50 animate-fade-in">
               Bulk Email Marketing Software
             </h1>
             <p className="mt-4 text-lg text-neutral-400 font-sans">
@@ -187,13 +187,13 @@ export default function HomePage() {
             <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
               <Link
                 to="/activate"
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-primary-500 text-white font-semibold hover:bg-primary-600 transition-colors"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-primary-500 text-white font-semibold hover:bg-primary-600 hover:-translate-y-0.5 transition-all shadow-tactical-glow"
               >
                 Activate license
               </Link>
               <Link
                 to="/login"
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-lg border border-white/20 text-neutral-200 hover:bg-white/[0.06] transition-colors font-medium"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl border border-white/20 text-neutral-200 hover:bg-white/[0.06] hover:-translate-y-0.5 transition-all font-medium"
               >
                 Sign in
               </Link>
@@ -215,7 +215,7 @@ export default function HomePage() {
             {FEATURES.map((f) => (
               <div
                 key={f.title}
-                className="tactical-card rounded-xl p-6 border-t-2 border-t-primary-500/30 hover:border-t-primary-500/50 transition-colors"
+                className="tactical-card rounded-2xl p-6 border-t-2 border-t-primary-500/30 hover:-translate-y-1"
               >
                 <div className="w-10 h-10 rounded-lg bg-primary-500/20 flex items-center justify-center mb-4">
                   <Icon name={f.icon} size={22} className="text-primary-400" />
@@ -248,7 +248,7 @@ export default function HomePage() {
               return (
               <div
                 key={plan.code}
-                className={`tactical-card rounded-xl p-6 sm:p-8 flex flex-col ${
+                className={`tactical-card rounded-2xl p-6 sm:p-8 flex flex-col hover:-translate-y-1 ${
                   plan.highlighted
                     ? 'border-2 border-primary-500/50 ring-2 ring-primary-500/20 relative'
                     : 'border-t-2 border-t-primary-500/30'
@@ -276,9 +276,9 @@ export default function HomePage() {
                 </ul>
                 <Link
                   to={`/checkout/${plan.code.toLowerCase()}`}
-                  className={`mt-8 block text-center py-3 px-4 rounded-lg font-semibold transition-colors ${
+                  className={`mt-8 block text-center py-3 px-4 rounded-xl font-semibold transition-all hover:-translate-y-0.5 ${
                     plan.highlighted
-                      ? 'bg-primary-500 text-white hover:bg-primary-600'
+                      ? 'bg-primary-500 text-white hover:bg-primary-600 shadow-tactical-glow'
                       : 'border border-white/20 text-neutral-200 hover:bg-white/[0.06]'
                   }`}
                 >

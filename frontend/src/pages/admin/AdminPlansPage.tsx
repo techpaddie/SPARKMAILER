@@ -87,7 +87,7 @@ export default function AdminPlansPage() {
   };
 
   return (
-    <div className="p-8">
+    <div className="p-4 sm:p-8">
       <div className="max-w-6xl mx-auto space-y-8">
         <div>
           <h1 className="tactical-heading text-2xl">Subscription plans</h1>
@@ -97,7 +97,7 @@ export default function AdminPlansPage() {
         </div>
         {error && <p className="text-sm text-red-400">{error}</p>}
 
-        <section className="tactical-card rounded-lg p-6 border-t-2 border-t-primary-500/40 space-y-4">
+        <section className="tactical-card rounded-2xl p-6 border-t-2 border-t-primary-500/40 space-y-4">
           <h2 className="font-heading text-lg font-semibold">{editing ? `Edit ${editing.name}` : 'Create plan'}</h2>
           <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
             <label className="space-y-1.5"><span className="tactical-label mb-1.5 normal-case text-neutral-400">Code</span><input className="tactical-input" placeholder="Code" value={form.code} disabled={Boolean(editing)} onChange={(e) => setForm({ ...form, code: e.target.value })} /></label>
@@ -133,7 +133,7 @@ export default function AdminPlansPage() {
 
         <section className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
           {isLoading ? <p className="text-neutral-500">Loading plans…</p> : plans.map((plan) => (
-            <div key={plan.id} className="tactical-card rounded-lg p-5 space-y-2">
+            <div key={plan.id} className="tactical-card rounded-2xl p-5 space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="font-semibold text-neutral-100">{plan.name}</p>

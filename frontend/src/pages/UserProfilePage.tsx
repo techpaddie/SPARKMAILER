@@ -124,7 +124,7 @@ export default function UserProfilePage() {
     newPassword.trim().length > 0;
 
   return (
-    <div className="p-8">
+    <div className="p-4 sm:p-8">
       <div className="max-w-6xl mx-auto space-y-8">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
@@ -146,7 +146,7 @@ export default function UserProfilePage() {
 
         <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-4">
           {stats.map((item) => (
-            <div key={item.label} className="tactical-card rounded-lg p-5 border-t-2 border-t-primary-500/30">
+            <div key={item.label} className="tactical-card rounded-2xl p-5 border-t-2 border-t-primary-500/30">
               <div className="flex items-center gap-2 tactical-label normal-case text-neutral-500">
                 <Icon name={item.icon} size={18} className="text-primary-500/70" />
                 {item.label}
@@ -157,7 +157,7 @@ export default function UserProfilePage() {
         </div>
 
         <div className="grid xl:grid-cols-[1.4fr,0.9fr] gap-8">
-          <section className="tactical-card rounded-lg p-6 border-t-2 border-t-primary-500/40">
+          <section className="tactical-card rounded-2xl p-6 border-t-2 border-t-primary-500/40">
             <div className="flex items-center gap-2 mb-6">
               <Icon name="person" size={22} className="text-primary-500/80" />
               <h2 className="font-heading text-lg font-semibold text-neutral-100 tracking-tight">Profile details</h2>
@@ -244,7 +244,7 @@ export default function UserProfilePage() {
           </section>
 
           <section className="space-y-6">
-            <div className="tactical-card rounded-lg p-6">
+            <div className="tactical-card rounded-2xl p-6">
               <div className="flex items-center gap-2 mb-4">
                 <Icon name="insights" size={22} className="text-primary-500/80" />
                 <h2 className="font-heading text-lg font-semibold text-neutral-100 tracking-tight">Usage snapshot</h2>
@@ -271,7 +271,7 @@ export default function UserProfilePage() {
               </div>
             </div>
 
-            <div className="tactical-card rounded-lg p-6">
+            <div className="tactical-card rounded-2xl p-6">
               <div className="flex items-center gap-2 mb-4">
                 <Icon name="bolt" size={22} className="text-primary-500/80" />
                 <h2 className="font-heading text-lg font-semibold text-neutral-100 tracking-tight">Quick actions</h2>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../services/api';
+import { api, apiErrorMessage } from '../../services/api';
 import { useAuthStore } from '../../context/authStore';
 import { ADMIN_IMPERSONATION_RESTORE_KEY } from '../../constants';
 import Icon from '../../components/Icon';
@@ -28,6 +28,8 @@ export default function AdminUsersPage() {
     inboxIqOverride: string;
     maxEmailsPerDay: string;
     maxCampaignsPerDay: string;
+    planEmailsPerDay: number | null;
+    planCampaignsPerDay: number | null;
     extendExpiry: boolean;
     resetCustomLimits: boolean;
   } | null>(null);
@@ -49,6 +51,11 @@ export default function AdminUsersPage() {
   const saveAccess = useMutation(
     async () => {
       if (!manageTarget) return;
+      if (manageTarget.extendExpiry && !manageTarget.planId) {
+        throw Object.assign(new Error('Select a plan before extending license expiry'), {
+          response: { data: { error: 'Select a plan before extending license expiry' } },
+        });
+      }
       if (manageTarget.planId && (manageTarget.planId !== manageTarget.originalPlanId || manageTarget.extendExpiry || manageTarget.resetCustomLimits)) {
         await api.post(`/admin/users/${manageTarget.id}/plan`, {
           planId: manageTarget.planId,
@@ -58,8 +65,16 @@ export default function AdminUsersPage() {
       }
       await api.patch(`/admin/users/${manageTarget.id}/access`, {
         inboxIqOverride: manageTarget.inboxIqOverride || null,
-        customMaxEmailsPerDay: manageTarget.maxEmailsPerDay ? Number(manageTarget.maxEmailsPerDay) : null,
-        customMaxCampaignsPerDay: manageTarget.maxCampaignsPerDay ? Number(manageTarget.maxCampaignsPerDay) : null,
+        customMaxEmailsPerDay: manageTarget.resetCustomLimits
+          ? null
+          : manageTarget.maxEmailsPerDay
+            ? Number(manageTarget.maxEmailsPerDay)
+            : null,
+        customMaxCampaignsPerDay: manageTarget.resetCustomLimits
+          ? null
+          : manageTarget.maxCampaignsPerDay
+            ? Number(manageTarget.maxCampaignsPerDay)
+            : null,
       });
     },
     {
@@ -68,8 +83,8 @@ export default function AdminUsersPage() {
         setManageTarget(null);
         setManageError('');
       },
-      onError: (err: { response?: { data?: { error?: string } } }) => {
-        setManageError(err.response?.data?.error ?? 'Failed to update subscription');
+      onError: (err: unknown) => {
+        setManageError(apiErrorMessage(err, 'Failed to update subscription'));
       },
     }
   );
@@ -194,7 +209,7 @@ export default function AdminUsersPage() {
   };
 
   return (
-    <div className="p-8">
+    <div className="p-4 sm:p-8">
       <div className="max-w-7xl mx-auto">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
           <div>
@@ -290,6 +305,8 @@ export default function AdminUsersPage() {
                                 inboxIqOverride: u.inboxIqOverride ?? '',
                                 maxEmailsPerDay: u.customMaxEmailsPerDay != null ? String(u.customMaxEmailsPerDay) : '',
                                 maxCampaignsPerDay: u.customMaxCampaignsPerDay != null ? String(u.customMaxCampaignsPerDay) : '',
+                                planEmailsPerDay: u.license?.maxEmailsPerDay ?? null,
+                                planCampaignsPerDay: u.license?.maxCampaignsPerDay ?? null,
                                 extendExpiry: false,
                                 resetCustomLimits: false,
                               });
@@ -358,8 +375,8 @@ export default function AdminUsersPage() {
       </div>
 
       {manageTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => !saveAccess.isLoading && setManageTarget(null)}>
-          <div className="tactical-card rounded-lg w-full max-w-lg p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4" onClick={() => !saveAccess.isLoading && setManageTarget(null)}>
+          <div className="tactical-card premium-modal rounded-2xl w-full max-w-lg p-6" onClick={(e) => e.stopPropagation()}>
             <h3 className="font-heading text-lg font-semibold text-neutral-100 mb-2 tracking-tight">Manage subscription</h3>
             <p className="text-neutral-500 text-sm mb-4 font-sans">{manageTarget.email}</p>
             <div className="space-y-3 mb-4">
@@ -396,7 +413,7 @@ export default function AdminUsersPage() {
                     className="tactical-input"
                     type="number"
                     min={1}
-                    placeholder="Use plan limit"
+                    placeholder={manageTarget.planEmailsPerDay ? `Plan/license: ${manageTarget.planEmailsPerDay}` : 'Use plan limit'}
                     value={manageTarget.maxEmailsPerDay}
                     onChange={(e) => setManageTarget({ ...manageTarget, maxEmailsPerDay: e.target.value })}
                   />
@@ -407,7 +424,7 @@ export default function AdminUsersPage() {
                     className="tactical-input"
                     type="number"
                     min={1}
-                    placeholder="Use plan limit"
+                    placeholder={manageTarget.planCampaignsPerDay ? `Plan/license: ${manageTarget.planCampaignsPerDay}` : 'Use plan limit'}
                     value={manageTarget.maxCampaignsPerDay}
                     onChange={(e) => setManageTarget({ ...manageTarget, maxCampaignsPerDay: e.target.value })}
                   />
@@ -429,12 +446,12 @@ export default function AdminUsersPage() {
                 />
                 Reset custom sending limits to the selected plan
               </label>
-              <p className="text-xs text-neutral-500">Changes apply immediately to this account, including InboxIQ access and daily sending caps.</p>
+              <p className="text-xs text-neutral-500">Sending limits can be saved on their own, including when InboxIQ is disabled. Leave a limit empty to use the plan or license cap. Changes apply immediately.</p>
               {manageError && <p className="text-sm text-red-400">{manageError}</p>}
             </div>
             <div className="flex gap-2 justify-end">
               <button type="button" className="tactical-btn-ghost rounded text-sm" onClick={() => setManageTarget(null)} disabled={saveAccess.isLoading}>Cancel</button>
-              <button type="button" className="tactical-btn-primary rounded text-sm" onClick={() => saveAccess.mutate()} disabled={saveAccess.isLoading || !manageTarget.planId}>
+              <button type="button" className="tactical-btn-primary rounded text-sm" onClick={() => saveAccess.mutate()} disabled={saveAccess.isLoading}>
                 {saveAccess.isLoading ? 'Saving…' : 'Save changes'}
               </button>
             </div>

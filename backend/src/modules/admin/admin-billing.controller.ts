@@ -50,20 +50,34 @@ function publicCurrency(currency: {
   };
 }
 
-const currencySchema = z.object({
+function normalizeExplorerUrl(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return trimmed;
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+const currencyFields = {
   code: z.string().trim().min(2).max(16),
   name: z.string().trim().min(2).max(80),
   network: z.string().trim().min(2).max(24),
   decimals: z.coerce.number().int().min(0).max(18),
   contractAddress: z.string().trim().optional().nullable(),
   explorerType: z.enum(['mempool', 'etherscan', 'evm_rpc', 'trongrid']),
-  explorerBaseUrl: z.string().url(),
+  explorerBaseUrl: z.string().trim().min(4).transform(normalizeExplorerUrl).pipe(z.string().url()),
   explorerApiKey: z.string().optional(),
   minConfirmations: z.coerce.number().int().min(0).max(100),
   coingeckoId: z.string().trim().optional().nullable(),
   enabled: z.boolean().optional(),
   sortOrder: z.coerce.number().int().optional(),
+};
+
+const currencySchema = z.object({
+  ...currencyFields,
+  decimals: currencyFields.decimals.optional().default(8),
+  minConfirmations: currencyFields.minConfirmations.optional().default(1),
 });
+
+const currencyUpdateSchema = z.object(currencyFields).partial();
 
 const walletSchema = z.object({
   currencyId: z.string().uuid(),
@@ -259,11 +273,28 @@ export async function updateUserAccountAccess(req: AuthenticatedRequest, res: Re
   }
 }
 
+async function loadCurrencies() {
+  try {
+    return await prisma.cryptoCurrency.findMany({
+      include: { wallets: { orderBy: { createdAt: 'asc' } } },
+      orderBy: { sortOrder: 'asc' },
+    });
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
+    if (code === 'P2021' || code === 'P2022') {
+      const { ensureBillingSchema } = await import('../../utils/ensure-billing-schema');
+      await ensureBillingSchema();
+      return prisma.cryptoCurrency.findMany({
+        include: { wallets: { orderBy: { createdAt: 'asc' } } },
+        orderBy: { sortOrder: 'asc' },
+      });
+    }
+    throw err;
+  }
+}
+
 export async function listCurrencies(_req: AuthenticatedRequest, res: Response) {
-  const currencies = await prisma.cryptoCurrency.findMany({
-    include: { wallets: { orderBy: { createdAt: 'asc' } } },
-    orderBy: { sortOrder: 'asc' },
-  });
+  const currencies = await loadCurrencies();
   res.json(currencies.map(publicCurrency));
 }
 
@@ -274,28 +305,69 @@ export async function createCurrency(req: AuthenticatedRequest, res: Response) {
     return;
   }
   const data = parsed.data;
-  const created = await prisma.cryptoCurrency.create({
-    data: {
-      code: data.code.toUpperCase(),
-      name: data.name,
-      network: data.network.toUpperCase(),
-      decimals: data.decimals,
-      contractAddress: data.contractAddress || null,
-      explorerType: data.explorerType,
-      explorerBaseUrl: data.explorerBaseUrl,
-      explorerApiKeyEnc: data.explorerApiKey ? encrypt(data.explorerApiKey) : null,
-      minConfirmations: data.minConfirmations,
-      coingeckoId: data.coingeckoId || null,
-      enabled: data.enabled ?? false,
-      sortOrder: data.sortOrder ?? 99,
-    },
-    include: { wallets: true },
-  });
-  res.status(201).json(publicCurrency(created));
+  try {
+    const created = await prisma.cryptoCurrency.create({
+      data: {
+        code: data.code.toUpperCase(),
+        name: data.name,
+        network: data.network.toUpperCase(),
+        decimals: data.decimals ?? 8,
+        contractAddress: data.contractAddress || null,
+        explorerType: data.explorerType,
+        explorerBaseUrl: data.explorerBaseUrl.replace(/\/$/, ''),
+        explorerApiKeyEnc: data.explorerApiKey ? encrypt(data.explorerApiKey) : null,
+        minConfirmations: data.minConfirmations ?? 1,
+        coingeckoId: data.coingeckoId || null,
+        enabled: data.enabled ?? false,
+        sortOrder: data.sortOrder ?? 99,
+      },
+      include: { wallets: true },
+    });
+    res.status(201).json(publicCurrency(created));
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
+    if (code === 'P2002') {
+      res.status(409).json({ error: 'That currency and network combination already exists' });
+      return;
+    }
+    if (code === 'P2021' || code === 'P2022') {
+      const { ensureBillingSchema } = await import('../../utils/ensure-billing-schema');
+      await ensureBillingSchema();
+      try {
+        const created = await prisma.cryptoCurrency.create({
+          data: {
+            code: data.code.toUpperCase(),
+            name: data.name,
+            network: data.network.toUpperCase(),
+            decimals: data.decimals ?? 8,
+            contractAddress: data.contractAddress || null,
+            explorerType: data.explorerType,
+            explorerBaseUrl: data.explorerBaseUrl.replace(/\/$/, ''),
+            explorerApiKeyEnc: data.explorerApiKey ? encrypt(data.explorerApiKey) : null,
+            minConfirmations: data.minConfirmations ?? 1,
+            coingeckoId: data.coingeckoId || null,
+            enabled: data.enabled ?? false,
+            sortOrder: data.sortOrder ?? 99,
+          },
+          include: { wallets: true },
+        });
+        res.status(201).json(publicCurrency(created));
+        return;
+      } catch (retryErr) {
+        const retryCode = retryErr && typeof retryErr === 'object' && 'code' in retryErr ? String((retryErr as { code?: unknown }).code ?? '') : '';
+        if (retryCode === 'P2002') {
+          res.status(409).json({ error: 'That currency and network combination already exists' });
+          return;
+        }
+        throw retryErr;
+      }
+    }
+    throw err;
+  }
 }
 
 export async function updateCurrency(req: AuthenticatedRequest, res: Response) {
-  const parsed = currencySchema.partial().safeParse(req.body);
+  const parsed = currencyUpdateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: formatZodError(parsed.error) });
     return;

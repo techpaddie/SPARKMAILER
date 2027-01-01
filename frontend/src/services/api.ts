@@ -126,6 +126,9 @@ export function apiErrorMessage(err: unknown, fallback: string): string {
     const trimmed = data.trim();
     if (trimmed && !trimmed.startsWith('<')) return trimmed.slice(0, 300);
   }
+  if (response.status === 404) {
+    return `${fallback} (HTTP 404). The billing API route was not found on the server. Deploy or restart the latest backend and try again.`;
+  }
   if (response.status) return `${fallback} (HTTP ${response.status})`;
   return fallback;
 }

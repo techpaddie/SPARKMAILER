@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiErrorMessage } from '../../services/api';
 import Icon from '../../components/Icon';
+import CurrencyIcon from '../../components/CurrencyIcon';
 import { ScrollableListRegion } from '../../components/ScrollableListRegion';
+import { CURRENCY_PRESETS } from '../../lib/currencyPresets';
 
 type Wallet = { id: string; address: string; label: string | null; enabled: boolean };
 type Currency = {
@@ -64,6 +66,18 @@ const emptyCurrency = {
   enabled: false,
 };
 
+async function postCurrency(payload: Record<string, unknown>) {
+  try {
+    return await api.post('/admin/payments/currencies', payload);
+  } catch (err) {
+    const status = (err as { response?: { status?: number } }).response?.status;
+    if (status === 404) {
+      return api.post('/admin/currencies', payload);
+    }
+    throw err;
+  }
+}
+
 export default function AdminPaymentsPage() {
   const queryClient = useQueryClient();
   const [error, setError] = useState('');
@@ -97,7 +111,17 @@ export default function AdminPaymentsPage() {
     { onSuccess: () => { setError(''); invalidate(); }, onError: (err) => setError(apiErrorMessage(err, 'Could not save settings')) }
   );
   const createCurrency = useMutation(
-    () => api.post('/admin/payments/currencies', { ...currencyForm, contractAddress: currencyForm.contractAddress || null, coingeckoId: currencyForm.coingeckoId || null }),
+    () =>
+      postCurrency({
+        ...currencyForm,
+        code: currencyForm.code.trim(),
+        name: currencyForm.name.trim(),
+        network: currencyForm.network.trim(),
+        explorerBaseUrl: currencyForm.explorerBaseUrl.trim(),
+        contractAddress: currencyForm.contractAddress.trim() || null,
+        coingeckoId: currencyForm.coingeckoId.trim() || null,
+        explorerApiKey: currencyForm.explorerApiKey.trim() || undefined,
+      }),
     {
       onSuccess: () => {
         setCurrencyForm(emptyCurrency);
@@ -133,8 +157,14 @@ export default function AdminPaymentsPage() {
     [invoices, statusFilter]
   );
 
+  const canAddCurrency =
+    currencyForm.code.trim().length >= 2 &&
+    currencyForm.name.trim().length >= 2 &&
+    currencyForm.network.trim().length >= 2 &&
+    currencyForm.explorerBaseUrl.trim().length >= 4;
+
   return (
-    <div className="p-8">
+    <div className="p-4 sm:p-8">
       <div className="max-w-7xl mx-auto space-y-8">
         <div>
           <h1 className="tactical-heading text-2xl">Crypto payments</h1>
@@ -142,16 +172,16 @@ export default function AdminPaymentsPage() {
             Manage plans, supported coins, wallet addresses, payment settings, and incoming transactions.
           </p>
         </div>
-        {error && <p className="text-sm text-red-400">{error}</p>}
+        {error && <p className="text-sm text-red-400 animate-fade-in">{error}</p>}
 
-        <section className="tactical-card rounded-lg p-6 border-t-2 border-t-primary-500/40 space-y-4">
+        <section className="tactical-card rounded-2xl p-6 border-t-2 border-t-primary-500/40 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-heading text-lg font-semibold flex items-center gap-2"><Icon name="sell" size={20} /> Plans</h2>
-            <Link to="/admin/plans" className="text-sm text-primary-400">Open full plan editor</Link>
+            <Link to="/admin/plans" className="text-sm text-primary-400 hover:text-primary-300 transition-colors">Open full plan editor</Link>
           </div>
           <div className="grid md:grid-cols-3 gap-4">
             {plans.map((plan) => (
-              <div key={plan.id} className="rounded-lg border border-white/[0.08] p-4 space-y-2">
+              <div key={plan.id} className="rounded-xl border border-white/[0.08] p-4 space-y-2 hover:border-primary-500/30 transition-colors">
                 <p className="font-semibold">{plan.name}</p>
                 <label className="text-xs text-neutral-500">Price USD</label>
                 <input
@@ -167,7 +197,7 @@ export default function AdminPaymentsPage() {
         </section>
 
         {currentSettings && (
-          <section className="tactical-card rounded-lg p-6 space-y-4">
+          <section className="tactical-card rounded-2xl p-6 space-y-4">
             <h2 className="font-heading text-lg font-semibold flex items-center gap-2"><Icon name="tune" size={20} /> Payment settings</h2>
             <div className="grid sm:grid-cols-3 gap-4">
               <div>
@@ -197,21 +227,24 @@ export default function AdminPaymentsPage() {
                 Auto-verify on explorer
               </label>
             </div>
-            <button type="button" className="tactical-btn-primary rounded text-sm" onClick={() => saveSettings.mutate()}>
+            <button type="button" className="tactical-btn-primary text-sm" onClick={() => saveSettings.mutate()}>
               Save settings
             </button>
           </section>
         )}
 
-        <section className="tactical-card rounded-lg p-6 space-y-4">
+        <section className="tactical-card rounded-2xl p-6 space-y-4">
           <h2 className="font-heading text-lg font-semibold flex items-center gap-2"><Icon name="currency_bitcoin" size={20} /> Cryptocurrencies & wallets</h2>
           <div className="space-y-4">
             {currencies.map((currency) => (
-              <div key={currency.id} className="rounded-lg border border-white/[0.08] p-4 space-y-3">
+              <div key={currency.id} className="rounded-xl border border-white/[0.08] p-4 space-y-3 hover:border-primary-500/25 transition-all duration-300">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="font-semibold">{currency.name}</p>
-                    <p className="text-xs text-neutral-500">{currency.code} · {currency.network} · {currency.explorerType}</p>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <CurrencyIcon code={currency.code} network={currency.network} size={36} />
+                    <div className="min-w-0">
+                      <p className="font-semibold truncate">{currency.name}</p>
+                      <p className="text-xs text-neutral-500">{currency.code} · {currency.network} · {currency.explorerType}</p>
+                    </div>
                   </div>
                   <label className="flex items-center gap-2 text-sm">
                     <input
@@ -260,7 +293,7 @@ export default function AdminPaymentsPage() {
                       </label>
                     </div>
                   ))}
-                  <div className="flex gap-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       className="tactical-input flex-1 font-mono text-sm"
                       placeholder="Add wallet address"
@@ -269,7 +302,7 @@ export default function AdminPaymentsPage() {
                     />
                     <button
                       type="button"
-                      className="tactical-btn-ghost rounded text-sm"
+                      className="tactical-btn-ghost text-sm"
                       onClick={() => {
                         const address = (walletDrafts[currency.id] ?? '').trim();
                         if (!address) return;
@@ -285,24 +318,61 @@ export default function AdminPaymentsPage() {
             ))}
           </div>
 
-          <div className="grid md:grid-cols-3 gap-3 pt-4 border-t border-white/[0.08]">
-            <input className="tactical-input" placeholder="Code (BTC)" value={currencyForm.code} onChange={(e) => setCurrencyForm({ ...currencyForm, code: e.target.value })} />
-            <input className="tactical-input" placeholder="Name" value={currencyForm.name} onChange={(e) => setCurrencyForm({ ...currencyForm, name: e.target.value })} />
-            <input className="tactical-input" placeholder="Network" value={currencyForm.network} onChange={(e) => setCurrencyForm({ ...currencyForm, network: e.target.value })} />
-            <input className="tactical-input" placeholder="Explorer URL" value={currencyForm.explorerBaseUrl} onChange={(e) => setCurrencyForm({ ...currencyForm, explorerBaseUrl: e.target.value })} />
-            <select className="tactical-input" value={currencyForm.explorerType} onChange={(e) => setCurrencyForm({ ...currencyForm, explorerType: e.target.value })}>
-              <option value="mempool">mempool</option>
-              <option value="etherscan">etherscan</option>
-              <option value="evm_rpc">evm_rpc</option>
-              <option value="trongrid">trongrid</option>
-            </select>
-            <button type="button" className="tactical-btn-primary rounded text-sm" onClick={() => createCurrency.mutate()}>
-              Add currency
+          <div className="pt-4 border-t border-white/[0.08] space-y-4">
+            <div>
+              <p className="text-sm text-neutral-400 mb-2">Quick add a supported coin</p>
+              <div className="flex flex-wrap gap-2">
+                {CURRENCY_PRESETS.map((preset) => (
+                  <button
+                    key={`${preset.code}-${preset.network}`}
+                    type="button"
+                    className="coin-chip"
+                    onClick={() =>
+                      setCurrencyForm({
+                        ...emptyCurrency,
+                        ...preset,
+                        explorerApiKey: '',
+                        enabled: false,
+                      })
+                    }
+                  >
+                    <CurrencyIcon code={preset.code} network={preset.network} size={22} />
+                    {preset.code} · {preset.network}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
+              <label className="space-y-1.5"><span className="tactical-label mb-1.5 normal-case text-neutral-400">Code</span><input className="tactical-input" placeholder="BTC" value={currencyForm.code} onChange={(e) => setCurrencyForm({ ...currencyForm, code: e.target.value })} /></label>
+              <label className="space-y-1.5"><span className="tactical-label mb-1.5 normal-case text-neutral-400">Name</span><input className="tactical-input" placeholder="Bitcoin" value={currencyForm.name} onChange={(e) => setCurrencyForm({ ...currencyForm, name: e.target.value })} /></label>
+              <label className="space-y-1.5"><span className="tactical-label mb-1.5 normal-case text-neutral-400">Network</span><input className="tactical-input" placeholder="BTC" value={currencyForm.network} onChange={(e) => setCurrencyForm({ ...currencyForm, network: e.target.value })} /></label>
+              <label className="space-y-1.5"><span className="tactical-label mb-1.5 normal-case text-neutral-400">Decimals</span><input className="tactical-input" type="number" min={0} max={18} value={currencyForm.decimals} onChange={(e) => setCurrencyForm({ ...currencyForm, decimals: Number(e.target.value) })} /></label>
+              <label className="space-y-1.5"><span className="tactical-label mb-1.5 normal-case text-neutral-400">Confirmations</span><input className="tactical-input" type="number" min={0} max={100} value={currencyForm.minConfirmations} onChange={(e) => setCurrencyForm({ ...currencyForm, minConfirmations: Number(e.target.value) })} /></label>
+              <label className="space-y-1.5"><span className="tactical-label mb-1.5 normal-case text-neutral-400">CoinGecko ID</span><input className="tactical-input" placeholder="bitcoin" value={currencyForm.coingeckoId} onChange={(e) => setCurrencyForm({ ...currencyForm, coingeckoId: e.target.value })} /></label>
+              <label className="space-y-1.5 sm:col-span-2"><span className="tactical-label mb-1.5 normal-case text-neutral-400">Explorer URL</span><input className="tactical-input" placeholder="https://mempool.space" value={currencyForm.explorerBaseUrl} onChange={(e) => setCurrencyForm({ ...currencyForm, explorerBaseUrl: e.target.value })} /></label>
+              <label className="space-y-1.5"><span className="tactical-label mb-1.5 normal-case text-neutral-400">Explorer type</span>
+                <select className="tactical-input" value={currencyForm.explorerType} onChange={(e) => setCurrencyForm({ ...currencyForm, explorerType: e.target.value })}>
+                  <option value="mempool">mempool</option>
+                  <option value="etherscan">etherscan</option>
+                  <option value="evm_rpc">evm_rpc</option>
+                  <option value="trongrid">trongrid</option>
+                </select>
+              </label>
+              <label className="space-y-1.5 sm:col-span-2"><span className="tactical-label mb-1.5 normal-case text-neutral-400">Contract address (optional)</span><input className="tactical-input font-mono" placeholder="Token contract, if any" value={currencyForm.contractAddress} onChange={(e) => setCurrencyForm({ ...currencyForm, contractAddress: e.target.value })} /></label>
+              <label className="space-y-1.5"><span className="tactical-label mb-1.5 normal-case text-neutral-400">Explorer API key (optional)</span><input className="tactical-input" placeholder="Optional" value={currencyForm.explorerApiKey} onChange={(e) => setCurrencyForm({ ...currencyForm, explorerApiKey: e.target.value })} /></label>
+            </div>
+            <button
+              type="button"
+              className="tactical-btn-primary text-sm"
+              disabled={!canAddCurrency || createCurrency.isLoading}
+              onClick={() => createCurrency.mutate()}
+            >
+              {createCurrency.isLoading ? 'Adding…' : 'Add currency'}
             </button>
           </div>
         </section>
 
-        <section className="tactical-card rounded-lg overflow-hidden">
+        <section className="tactical-card rounded-2xl overflow-hidden">
           <div className="p-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-heading text-lg font-semibold">Transactions</h2>
             <select className="tactical-input w-auto" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
@@ -325,17 +395,22 @@ export default function AdminPaymentsPage() {
               </thead>
               <tbody>
                 {filteredInvoices.map((invoice) => (
-                  <tr key={invoice.id} className="border-t border-white/[0.06]">
+                  <tr key={invoice.id} className="border-t border-white/[0.06] hover:bg-white/[0.03] transition-colors">
                     <td className="py-3 px-4">{invoice.user.email}</td>
                     <td className="py-3 px-4">{invoice.plan.name}</td>
-                    <td className="py-3 px-4 font-mono">{invoice.cryptoAmount} {invoice.currency.code}</td>
+                    <td className="py-3 px-4 font-mono">
+                      <span className="inline-flex items-center gap-2">
+                        <CurrencyIcon code={invoice.currency.code} network={invoice.currency.network} size={20} />
+                        {invoice.cryptoAmount} {invoice.currency.code}
+                      </span>
+                    </td>
                     <td className="py-3 px-4">{invoice.status}</td>
                     <td className="py-3 px-4 font-mono text-xs truncate max-w-[180px]" title={invoice.txHash ?? ''}>{invoice.txHash ?? '—'}</td>
                     <td className="py-3 px-4">
                       <div className="flex flex-wrap gap-2">
-                        <button type="button" className="text-primary-400" onClick={() => invoiceAction.mutate({ id: invoice.id, action: 'retry' })}>Retry</button>
-                        <button type="button" className="text-emerald-400" onClick={() => invoiceAction.mutate({ id: invoice.id, action: 'confirm' })}>Confirm</button>
-                        <button type="button" className="text-red-400" onClick={() => invoiceAction.mutate({ id: invoice.id, action: 'reject' })}>Reject</button>
+                        <button type="button" className="text-primary-400 hover:text-primary-300" onClick={() => invoiceAction.mutate({ id: invoice.id, action: 'retry' })}>Retry</button>
+                        <button type="button" className="text-emerald-400 hover:text-emerald-300" onClick={() => invoiceAction.mutate({ id: invoice.id, action: 'confirm' })}>Confirm</button>
+                        <button type="button" className="text-red-400 hover:text-red-300" onClick={() => invoiceAction.mutate({ id: invoice.id, action: 'reject' })}>Reject</button>
                       </div>
                     </td>
                   </tr>

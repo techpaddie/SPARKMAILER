@@ -35,7 +35,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-black px-4 bg-grid-subtle bg-grid">
+    <div className="min-h-screen flex items-center justify-center bg-transparent px-4 bg-grid-subtle bg-grid premium-page">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
           <Link to="/" className="inline-block focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-black rounded">
@@ -48,7 +48,7 @@ export default function LoginPage() {
         </div>
         <form
           onSubmit={handleSubmit}
-          className="tactical-card rounded-lg p-8 border-t-2 border-t-primary-500/50"
+          className="tactical-card rounded-2xl p-8 border-t-2 border-t-primary-500/50"
         >
           <h2 className="font-heading font-semibold text-lg text-neutral-100 mb-6 tracking-tight">Sign in</h2>
           {sessionExpired ? (

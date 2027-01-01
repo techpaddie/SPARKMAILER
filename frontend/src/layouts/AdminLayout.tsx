@@ -54,9 +54,9 @@ export default function AdminLayout() {
   const userInitial = user?.email?.slice(0, 1).toUpperCase() || '?';
 
   return (
-    <div className="min-h-screen flex flex-col bg-black">
+    <div className="min-h-screen flex flex-col bg-transparent">
       {/* Mobile top bar */}
-      <div className="lg:hidden flex items-center gap-3 px-4 h-14 border-b border-white/[0.08] bg-black/95 sticky top-0 z-30 flex-shrink-0">
+      <div className="lg:hidden flex items-center gap-3 px-4 h-14 border-b border-white/[0.08] premium-shell sticky top-0 z-30 flex-shrink-0">
         <button
           type="button"
           onClick={() => setMobileOpen(true)}
@@ -101,7 +101,7 @@ export default function AdminLayout() {
 
         {/* Mobile sidebar drawer */}
         <aside
-          className={`lg:hidden fixed inset-y-0 left-0 z-50 w-72 bg-black border-r border-white/[0.08] flex flex-col
+          className={`lg:hidden fixed inset-y-0 left-0 z-50 w-72 premium-shell border-r border-white/[0.08] flex flex-col
             transition-transform duration-250 ease-out
             ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}
           `}
@@ -178,7 +178,7 @@ export default function AdminLayout() {
 
         {/* Desktop sidebar — hover to expand */}
         <aside
-          className="group hidden lg:flex w-16 hover:w-64 flex-shrink-0 bg-black border-r border-white/[0.08] flex-col transition-[width] duration-200 ease-in-out overflow-hidden"
+          className="group hidden lg:flex w-16 hover:w-64 flex-shrink-0 premium-shell border-r border-white/[0.08] flex-col transition-[width] duration-300 ease-out overflow-hidden"
           aria-label="Admin navigation"
         >
           <NavLink
@@ -225,8 +225,10 @@ export default function AdminLayout() {
         </aside>
 
         {/* Main content */}
-        <main className="flex-1 overflow-auto min-w-0 bg-black bg-grid-subtle bg-grid">
-          <Outlet />
+        <main className="flex-1 overflow-auto min-w-0 bg-transparent bg-grid-subtle bg-grid">
+          <div className="premium-page min-h-full">
+            <Outlet />
+          </div>
         </main>
       </div>
     </div>
